@@ -1,0 +1,278 @@
+package com.hackerdetecter.mc;
+
+import com.hackerdetecter.core.AlertSink;
+import com.hackerdetecter.core.BlockKind;
+import com.hackerdetecter.core.Box;
+import com.hackerdetecter.core.Engine;
+import com.hackerdetecter.core.HDConfig;
+import com.hackerdetecter.core.PlayerSnapshot;
+import com.hackerdetecter.core.WorldView;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+//#if MC >= 1.16
+import net.minecraft.tags.BlockTags;
+//#endif
+//#if MC >= 1.19.3
+import net.minecraft.core.registries.BuiltInRegistries;
+//#else
+//$$ import net.minecraft.core.Registry;
+//#endif
+//#if MC >= 1.19.4
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
+//#endif
+//#if MC >= 1.19
+import net.minecraft.network.chat.Component;
+//#else
+//$$ import net.minecraft.network.chat.TextComponent;
+//#endif
+//#if MC >= 1.18.2
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+//#else
+//$$ import org.apache.logging.log4j.LogManager;
+//$$ import org.apache.logging.log4j.Logger;
+//#endif
+
+import java.io.File;
+import java.util.Locale;
+
+/**
+ * Minecraft client glue (Mojang names), shared by every Fabric (1.14.4+) and NeoForge build.
+ * Version differences are handled with //#if blocks (see gradle/preprocess.gradle).
+ * Everything runs on the client thread.
+ */
+public final class McClient {
+    //#if MC >= 1.18.2
+    public static final Logger LOG = LoggerFactory.getLogger("HackerDetecter");
+    //#else
+    //$$ public static final Logger LOG = LogManager.getLogger("HackerDetecter");
+    //#endif
+    private static final String[] RANGED = {"bow", "fishing_rod", "snowball", "egg", "trident", "ender_pearl", "wind_charge", "spear", "potion"};
+    /** Entity event sent when a living entity is hurt (before 1.19.4 replaced it with the damage event). */
+    public static final int EVENT_HURT = 2;
+
+    private static HDConfig config;
+    private static Engine engine;
+    private static File configFile;
+    private static Level lastLevel;
+
+    private McClient() {}
+
+    public static void init(File configDir) {
+        configFile = new File(configDir, "hackerdetecter.properties");
+        config = new HDConfig();
+        engine = new Engine(config, new AlertSink() {
+            @Override
+            public void alert(String player, String check, String detail, double vl) {
+                McClient.alert(player, check, detail, vl);
+            }
+        });
+        config.load(configFile); // after Engine so every check's keys are written
+        LOG.info("HackerDetecter loaded with " + engine.checks().size() + " checks");
+    }
+
+    private static boolean ready() {
+        Minecraft mc = Minecraft.getInstance();
+        return engine != null && mc.level != null && mc.level == lastLevel && mc.isSameThread();
+    }
+
+    // ------------------------------------------------------------------ tick
+
+    public static void onClientTick() {
+        if (engine == null) return;
+        Minecraft mc = Minecraft.getInstance();
+        Level level = mc.level;
+        if (level == null || mc.player == null) {
+            if (lastLevel != null) {
+                engine.reset();
+                lastLevel = null;
+            }
+            return;
+        }
+        if (level != lastLevel) {
+            config.load(configFile);
+            engine.reset();
+            lastLevel = level;
+        }
+        engine.beginTick(new LevelView(level));
+        engine.updateLocal(snapshot(mc.player));
+        for (Player p : level.players()) {
+            if (p != mc.player && !isRemoved(p)) engine.update(snapshot(p));
+        }
+        engine.endTick();
+    }
+
+    private static boolean isRemoved(Entity e) {
+        //#if MC >= 1.17
+        return e.isRemoved();
+        //#else
+        //$$ return e.removed;
+        //#endif
+    }
+
+    static PlayerSnapshot snapshot(Player p) {
+        PlayerSnapshot s = new PlayerSnapshot();
+        s.entityId = p.getId();
+        s.name = p.getScoreboardName();
+        //#if MC >= 1.15
+        s.x = p.getX();
+        s.y = p.getY();
+        s.z = p.getZ();
+        //#else
+        //$$ s.x = p.x;
+        //$$ s.y = p.y;
+        //$$ s.z = p.z;
+        //#endif
+        //#if MC >= 1.17
+        s.yaw = p.getYRot();
+        s.pitch = p.getXRot();
+        //#else
+        //$$ s.yaw = p.yRot;
+        //$$ s.pitch = p.xRot;
+        //#endif
+        Interpolation.applyTarget(p, s); // latest server-sent position instead of the smoothed one
+        s.width = p.getBbWidth();
+        s.height = p.getBbHeight();
+        s.eyeHeight = p.getEyeHeight();
+        s.sprinting = p.isSprinting();
+        //#if MC >= 1.15
+        s.sneaking = p.isCrouching();
+        //#else
+        //$$ s.sneaking = p.isSneaking();
+        //#endif
+        s.usingItem = p.isUsingItem();
+        s.gliding = p.isFallFlying();
+        s.spinAttack = p.isAutoSpinAttack();
+        s.riding = p.isPassenger();
+        s.sleeping = p.isSleeping();
+        s.swimming = p.isSwimming();
+        //#if MC >= 1.19.3
+        s.heldItem = BuiltInRegistries.ITEM.getKey(p.getMainHandItem().getItem()).toString();
+        //#else
+        //$$ s.heldItem = Registry.ITEM.getKey(p.getMainHandItem().getItem()).toString();
+        //#endif
+        for (String r : RANGED) {
+            if (s.heldItem.contains(r)) s.holdingRangedItem = true;
+        }
+        ClientPacketListener conn = Minecraft.getInstance().getConnection();
+        PlayerInfo info = conn == null ? null : conn.getPlayerInfo(p.getUUID());
+        s.gameMode = info == null || info.getGameMode() == null ? PlayerSnapshot.GAMEMODE_UNKNOWN : info.getGameMode().getId();
+        return s;
+    }
+
+    // ------------------------------------------------------------------ packets (called from mixins)
+
+    public static void onSwing(int entityId) {
+        if (ready()) engine.onSwing(entityId);
+    }
+
+    /** Pre-1.19.4: the server only says "this entity was hurt"; the engine infers the attacker. */
+    public static void onHurt(Entity victim) {
+        if (!ready() || victim == null) return;
+        engine.onHurt(victim.getId(), box(victim), -1, false);
+    }
+
+    //#if MC >= 1.19.4
+    /** 1.19.4+: the damage event tells us exactly who hit whom, and with what. */
+    public static void onDamage(int victimId, DamageSource source) {
+        if (!ready()) return;
+        Entity victim = lastLevel.getEntity(victimId);
+        if (victim == null) return;
+        Entity cause = source.getEntity();
+        boolean melee = cause instanceof Player && cause == source.getDirectEntity() && source.is(DamageTypes.PLAYER_ATTACK);
+        engine.onHurt(victimId, box(victim), melee ? cause.getId() : -1, melee);
+    }
+    //#endif
+
+    public static void onMotion(int entityId, double vx, double vy, double vz) {
+        if (ready()) engine.onVelocity(entityId, vx, vy, vz);
+    }
+
+    /** Called before the block update is applied, so the old state is still in the level. */
+    public static void onBlockUpdate(BlockPos pos, BlockState newState) {
+        if (!ready()) return;
+        BlockKind before = classify(lastLevel, pos, lastLevel.getBlockState(pos));
+        BlockKind after = classify(lastLevel, pos, newState);
+        if (!before.isSupport() && after.isSupport()) engine.onBlockPlaced(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    public static Level level() {
+        return lastLevel;
+    }
+
+    private static Box box(Entity e) {
+        AABB b = e.getBoundingBox();
+        return new Box(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+    }
+
+    // ------------------------------------------------------------------ world + chat
+
+    static BlockKind classify(Level level, BlockPos pos, BlockState state) {
+        if (state.isAir()) return BlockKind.AIR;
+        Block b = state.getBlock();
+        if (!state.getFluidState().isEmpty() || b == Blocks.BUBBLE_COLUMN) return BlockKind.LIQUID;
+        //#if MC >= 1.16
+        if (state.is(BlockTags.CLIMBABLE) || b == Blocks.SCAFFOLDING) return BlockKind.CLIMBABLE;
+        //#else
+        //$$ if (b == Blocks.LADDER || b == Blocks.VINE || b == Blocks.SCAFFOLDING) return BlockKind.CLIMBABLE;
+        //#endif
+        if (b == Blocks.COBWEB || b == Blocks.SWEET_BERRY_BUSH) return BlockKind.WEB;
+        //#if MC >= 1.17
+        if (b == Blocks.POWDER_SNOW) return BlockKind.WEB;
+        //#endif
+        if (b == Blocks.ICE || b == Blocks.PACKED_ICE || b == Blocks.BLUE_ICE || b == Blocks.FROSTED_ICE) return BlockKind.ICE;
+        if (b == Blocks.SLIME_BLOCK || b instanceof BedBlock) return BlockKind.BOUNCY;
+        if (b == Blocks.SOUL_SAND) return BlockKind.STICKY;
+        //#if MC >= 1.15
+        if (b == Blocks.HONEY_BLOCK) return BlockKind.STICKY;
+        //#endif
+        //#if MC >= 1.19
+        if (b == Blocks.MUD) return BlockKind.STICKY;
+        //#endif
+        return state.getCollisionShape(level, pos).isEmpty() ? BlockKind.AIR : BlockKind.SOLID;
+    }
+
+    private static final class LevelView implements WorldView {
+        private final Level level;
+        private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+
+        LevelView(Level level) {
+            this.level = level;
+        }
+
+        @Override
+        public BlockKind blockAt(int x, int y, int z) {
+            pos.set(x, y, z);
+            // unloaded chunk: pretend solid so nobody gets flagged for "flying" over missing terrain
+            if (!level.hasChunkAt(pos)) return BlockKind.SOLID;
+            return classify(level, pos, level.getBlockState(pos));
+        }
+    }
+
+    static void alert(String player, String check, String detail, double vl) {
+        LOG.info("[alert] " + player + " failed " + check + " (" + detail + ") VL " + vl);
+        String text = "\u00a78[\u00a7cHD\u00a78] \u00a7f" + player + " \u00a77failed \u00a7c" + check
+                + " \u00a77(" + detail + ")" + String.format(Locale.ROOT, " \u00a78VL %.1f", vl);
+        Minecraft mc = Minecraft.getInstance();
+        //#if MC >= 26.2
+        mc.gui.hud.getChat().addClientSystemMessage(Component.literal(text));
+        //#elif MC >= 26.1
+        //$$ mc.gui.getChat().addClientSystemMessage(Component.literal(text));
+        //#elif MC >= 1.19
+        mc.gui.getChat().addMessage(Component.literal(text));
+        //#else
+        //$$ mc.gui.getChat().addMessage(new TextComponent(text));
+        //#endif
+    }
+}

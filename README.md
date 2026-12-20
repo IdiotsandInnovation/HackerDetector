@@ -26,17 +26,30 @@ Cheats that use "silent" rotations still get caught. The server relays the rotat
 ### Combat attribution
 
 - **1.19.4+ servers** say in the damage packet who hit whom, so combat checks know the attacker for certain.
-- **Older servers (1.8.9)** send only "entity was hurt". The mod infers the attacker from who swung their arm in the same instant and which direction the victim was knocked back. If more than one player could have done it, the hit is ignored. Reach gets a small extra margin in this mode.
+- **Older versions (1.8.9–1.19.3)** send only "entity was hurt". The mod infers the attacker from who swung their arm in the same instant and which direction the victim was knocked back. If more than one player could have done it, the hit is ignored. Reach gets a small extra margin in this mode.
 
-## Downloads / supported versions
+## Supported versions
 
-| Jar | Minecraft | Loader |
+| Minecraft | Loader | Jar |
 |---|---|---|
-| `hackerdetecter-legacyfabric-*+1.8.9.jar` | 1.8.9 | [Legacy Fabric](https://legacyfabric.net/) loader (no API needed) |
-| `hackerdetecter-fabric-*+26.4.1.jar` | 26.4.x | Fabric loader + Fabric API |
-| `hackerdetecter-neoforge-*+26.4.1.jar` | 26.4.x | NeoForge |
+| 1.8.9, 1.9.4, 1.10.2, 1.11.2, 1.12.2, 1.13.2 | [Legacy Fabric](https://legacyfabric.net/) | `hackerdetecter-legacyfabric-*` |
+| 1.14.4 – 26.4.1 (every release) | Fabric loader (Fabric API not required) | `hackerdetecter-fabric-*` |
+| 1.20.6 – 26.4.1 (every release) | NeoForge | `hackerdetecter-neoforge-*` |
 
-Fabric and NeoForge themselves don't support 1.8, so the 1.8.9 build targets Legacy Fabric. 1.8.9 servers are still where most PvP cheating happens. Versions in between (1.9 through 26.3) don't have a jar yet. See "Adding a Minecraft version" below.
+Each jar's file name says which Minecraft versions it is for (e.g. `hackerdetecter-fabric-1.0.0+1.16-1.16.5.jar`).
+
+Not covered:
+- **Fabric 1.14–1.14.3**: Mojang published no mappings before 1.14.4.
+- **NeoForge 1.20.2–1.20.5**: these need NeoForge's older toolchain (NeoGradle with obfuscated SRG names in production), which this build doesn't use. Use the Fabric jar on those versions.
+- **NeoForge 1.20.1**: this is a Forge fork, not NeoForge proper.
+- **Legacy Fabric** only has releases for the last patch of each version (1.9.4, 1.10.2, ...).
+
+### How every version is built
+
+Every listed Minecraft version is compiled on its own against that exact version.
+- **One source tree:** small `//#if MC >= 1.19.4` blocks switch between API variants (see `gradle/preprocess.gradle`).
+- **Mixin check:** after each build, `tools/verify_mixins.py` confirms that every mixin target (class, hooked method and accessor field) exists in that version's Minecraft jar. The compiler can't catch a missing target; without this check it would only fail when the game starts.
+- **Merging:** `tools/package.py` merges runs of consecutive versions whose compiled classes are byte-identical into one jar with a version range.
 
 ## Config
 
@@ -61,25 +74,30 @@ This is a client. It only sees what the server sends it, so:
 
 ## Building
 
-Requires a JDK 25 (Gradle provisions/uses it as a toolchain).
+Requires a JDK 25. Gradle uses it as the toolchain and downloads the JDK 17/21 that NeoForge's setup needs for older versions.
 
 ```bash
-./build-all.sh          # runs core tests, then builds every jar into dist/
-./gradlew -p core test  # just the detection logic tests
-./gradlew -p fabric-26.4 runClient   # dev client (also fabric-1.8.9, neoforge-26.4)
+./build-all.sh                    # core tests + every platform x every version -> dist/
+./build-all.sh fabric 1.20.1      # one platform, chosen versions
+./gradlew -p core test            # just the detection logic tests
+./gradlew -p fabric runClient -Pmc=1.21.1   # dev client for a version (also legacyfabric, neoforge)
 ```
 
-If NeoForge's setup fails with `release version 25 not supported`, point `JAVA_HOME` at a full JDK 25 (not a JRE).
+The first full build downloads and sets up about 70 Minecraft versions, which takes a while and several GB in `~/.gradle`. Per-version logs go to `build-logs/`.
+
+If NeoForge's setup fails with `release version N not supported`, point `JAVA_HOME` at a full JDK 25 (not a JRE).
 
 ## Project layout
 
 ```
-core/            Detection engine + all checks. Pure Java 8, no Minecraft classes, unit tested
-                 with a simulated world (core/src/test). Compiled into every platform jar.
-modern-common/   Mojang-named client glue + packet mixins for 26.x, shared by Fabric and NeoForge
-fabric-26.4/     Fabric entrypoint
-neoforge-26.4/   NeoForge entrypoint
-fabric-1.8.9/    Legacy Fabric glue + mixins (yarn names)
+core/          Detection engine + all checks. Pure Java 8, no Minecraft classes, unit tested
+               with a simulated world (core/src/test). Compiled into every jar.
+common/        Mojang-named client glue + mixins for 1.14.4-26.x, shared by Fabric and NeoForge
+fabric/        Fabric entrypoint + build (-Pmc=<version>)
+neoforge/      NeoForge entrypoint + build (-Pmc=<version>; versions.properties maps to NeoForge builds)
+legacyfabric/  1.8.9-1.13.2 glue + mixins (Legacy Fabric yarn names)
+gradle/        preprocessor and shared build logic
+tools/         version list, build matrix, mixin verifier, packager
 ```
 
 Each platform adapter does only four things:
@@ -89,6 +107,8 @@ Each platform adapter does only four things:
 3. It maps blocks onto `BlockKind`.
 4. It prints alerts to chat.
 
-### Adding a Minecraft version
+The tick and packet hooks are mixins, so the same code runs on Fabric and NeoForge.
 
-Copy the closest adapter, change the versions in its `gradle.properties`, and fix whatever no longer compiles. The packet hooks are the part most likely to move. For example, 26.4 moved arm swings from `ClientboundAnimatePacket` to `ClientboundSwingAnimationPacket`. The core needs no changes. For 1.19.4–1.21.x, pass the attacker id from `ClientboundDamageEventPacket` exactly like `modern-common` does.
+### Adding a new Minecraft version
+
+Add it to `tools/versions.sh` (and `neoforge/versions.properties`), then run `./build-all.sh fabric <version>`. Compile errors and missing mixin targets point at the API that moved. Wrap the new variant in `//#if MC >= <version>`.
