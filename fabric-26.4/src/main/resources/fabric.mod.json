@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "hackerdetecter",
+  "version": "${version}",
+  "name": "HackerDetecter",
+  "description": "Client-side detection of cheating players (reach, aim assist, kill aura, autoclicker, anti-knockback, speed, fly, no-slow, omni-sprint, scaffold).",
+  "authors": ["IdiotsandInnovation"],
+  "contact": { "sources": "https://github.com/IdiotsandInnovation/HackerDetecter" },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.hackerdetecter.fabric.HackerDetecterFabric"]
+  },
+  "mixins": ["hackerdetecter.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.17.0",
+    "fabric-api": "*",
+    "minecraft": "~26.4",
+    "java": ">=25"
+  }
+}

@@ -1,0 +1,417 @@
+package com.hackerdetecter.core;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ChecksTest {
+
+    // ------------------------------------------------------------------ combat
+
+    private static void fight(Sim sim, double distance, boolean lookAway, int hits) {
+        PlayerSnapshot a = sim.player(1, "Attacker", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "Victim", 0.5, 64, 0.5 + distance);
+        sim.ticks(15);
+        for (int i = 0; i < hits; i++) {
+            Sim.aim(a, v);
+            if (lookAway) a.yaw += 120;
+            sim.tick();
+            sim.hitExact(a, v);
+            sim.ticks(12);
+        }
+    }
+
+    @Test
+    void reachFlagsLongHits() {
+        Sim sim = new Sim(false);
+        fight(sim, 4.6, false, 4);
+        assertTrue(sim.flagged("Reach"), sim.alerts.toString());
+    }
+
+    @Test
+    void reachIgnoresLegitHits() {
+        Sim sim = new Sim(true);
+        fight(sim, 3.0, false, 10); // centre 3.0 away -> hitbox ~2.7 away
+        assertFalse(sim.flagged("Reach"), sim.alerts.toString());
+        assertFalse(sim.flagged("KillAura"), sim.alerts.toString());
+    }
+
+    @Test
+    void killAuraFlagsOffTargetHits() {
+        Sim sim = new Sim(false);
+        fight(sim, 2.5, true, 5);
+        assertTrue(sim.flagged("KillAura"), sim.alerts.toString());
+        assertFalse(sim.flagged("Reach"), sim.alerts.toString());
+    }
+
+    @Test
+    void killAuraFlagsFarApartTargets() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot a = sim.player(1, "Attacker", 0.5, 64, 0.5);
+        PlayerSnapshot v1 = sim.player(2, "V1", 2.5, 64, 0.5);
+        PlayerSnapshot v2 = sim.player(3, "V2", -1.5, 64, 0.5);
+        sim.ticks(15);
+        for (int i = 0; i < 4; i++) {
+            Sim.aim(a, v1);
+            sim.tick();
+            sim.hitExact(a, v1);
+            Sim.aim(a, v2);
+            sim.tick();
+            sim.hitExact(a, v2);
+            sim.ticks(20);
+        }
+        assertTrue(sim.flagged("KillAura"), sim.alerts.toString());
+    }
+
+    @Test
+    void legacyAttributionUsesKnockbackDirection() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot a = sim.player(1, "Attacker", 0.5, 64, 0.5);
+        PlayerSnapshot b = sim.player(3, "Bystander", 5.5, 64, 5.5);
+        PlayerSnapshot v = sim.player(2, "Victim", 0.5, 64, 5.0);
+        sim.ticks(15);
+        Engine.PendingHurt h = new Engine.PendingHurt(2, v.box(), sim.engine.tick(), sim.nanos);
+        sim.engine.onSwing(1);
+        sim.engine.onSwing(3);
+        // knockback towards +z: away from Attacker (south of victim), not from Bystander (east)
+        assertSame(sim.engine.player(1), sim.engine.attributeByKnockback(h, 0, 0.4));
+        // knockback that matches nobody
+        assertNull(sim.engine.attributeByKnockback(h, 0.3, -0.3));
+    }
+
+    @Test
+    void legacyReachEndToEnd() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot a = sim.player(1, "Attacker", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "Victim", 0.5, 64, 5.2);
+        sim.ticks(15);
+        for (int i = 0; i < 5; i++) {
+            Sim.aim(a, v);
+            sim.tick();
+            sim.engine.onSwing(1);
+            sim.engine.onHurt(2, v.box(), -1, false);
+            sim.tick();
+            sim.engine.onVelocity(2, 0, 0.36, 0.4);
+            sim.ticks(15);
+        }
+        assertTrue(sim.flagged("Reach"), sim.alerts.toString());
+    }
+
+    @Test
+    void autoClickerFlagsMachineTiming() {
+        Sim sim = new Sim(false);
+        sim.player(1, "Clicker", 0.5, 64, 0.5);
+        sim.ticks(5);
+        for (int i = 0; i < 120; i++) {
+            sim.nanos += 100_000_000L + (i % 2) * 1_000_000L; // 10 CPS +-1ms
+            sim.millis += 100;
+            sim.engine.onSwing(1);
+        }
+        assertTrue(sim.flagged("AutoClicker"), sim.alerts.toString());
+    }
+
+    @Test
+    void autoClickerFlagsHighCps() {
+        Sim sim = new Sim(false);
+        sim.player(1, "Clicker", 0.5, 64, 0.5);
+        sim.ticks(5);
+        Random r = new Random(1);
+        for (int i = 0; i < 200; i++) {
+            sim.nanos += (25 + r.nextInt(30)) * 1_000_000L; // ~25 CPS, irregular
+            sim.millis += 40;
+            sim.engine.onSwing(1);
+        }
+        assertTrue(sim.flagged("AutoClicker"), sim.alerts.toString());
+    }
+
+    @Test
+    void autoClickerIgnoresHumanClicking() {
+        Sim sim = new Sim(true);
+        sim.player(1, "Human", 0.5, 64, 0.5);
+        sim.ticks(5);
+        Random r = new Random(7);
+        for (int i = 0; i < 300; i++) {
+            sim.nanos += (50 + 50 * r.nextInt(3)) * 1_000_000L + r.nextInt(6_000_000); // tick-quantized ~10 CPS
+            sim.millis += 100;
+            sim.engine.onSwing(1);
+        }
+        assertFalse(sim.flagged("AutoClicker"), sim.alerts.toString());
+    }
+
+    private static void strafeFight(Sim sim, double jitterDeg) {
+        PlayerSnapshot a = sim.player(1, "Aimer", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "Target", 0.5, 64, 3.5);
+        sim.ticks(15);
+        Random r = new Random(3);
+        for (int t = 0; t < 200; t++) {
+            double ang = t * 0.12;
+            v.x = 0.5 + Math.sin(ang) * 3.0;
+            v.z = 0.5 + Math.cos(ang) * 3.0;
+            Sim.aim(a, v);
+            a.yaw += (float) ((r.nextDouble() * 2 - 1) * jitterDeg);
+            // relay quantization: yaw is sent as a byte (256 steps)
+            a.yaw = Math.round(a.yaw * 256f / 360f) * 360f / 256f;
+            sim.tick();
+            if (t % 10 == 0) sim.hitExact(a, v);
+        }
+    }
+
+    @Test
+    void aimFlagsLockedTracking() {
+        Sim sim = new Sim(false);
+        strafeFight(sim, 0.0);
+        assertTrue(sim.flagged("Aim"), sim.alerts.toString());
+    }
+
+    @Test
+    void aimIgnoresHumanTracking() {
+        Sim sim = new Sim(true);
+        strafeFight(sim, 8.0);
+        assertFalse(sim.flagged("Aim"), sim.alerts.toString());
+    }
+
+    @Test
+    void aimFlagsSnaps() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot a = sim.player(1, "Snapper", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "Target", 0.5, 64, 3.0);
+        sim.ticks(15);
+        for (int i = 0; i < 4; i++) {
+            Sim.aim(a, v);
+            a.yaw += 150;
+            sim.ticks(5);
+            Sim.aim(a, v);
+            sim.tick();
+            sim.hitExact(a, v);
+            sim.ticks(5);
+        }
+        assertTrue(sim.flagged("Aim"), sim.alerts.toString());
+    }
+
+    @Test
+    void velocityFlagsIgnoredKnockback() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot a = sim.player(1, "Attacker", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "NoKB", 0.5, 64, 3.0);
+        sim.ticks(15);
+        for (int i = 0; i < 5; i++) {
+            Sim.aim(a, v);
+            sim.tick();
+            sim.hitExact(a, v);
+            sim.engine.onVelocity(2, 0, 0.36, 0.42);
+            sim.ticks(25);
+        }
+        assertTrue(sim.flagged("Velocity"), sim.alerts.toString());
+    }
+
+    @Test
+    void velocityIgnoresTakenKnockback() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot a = sim.player(1, "Attacker", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "Legit", 0.5, 64, 3.0);
+        sim.ticks(15);
+        for (int i = 0; i < 5; i++) {
+            Sim.aim(a, v);
+            sim.tick();
+            sim.hitExact(a, v);
+            sim.engine.onVelocity(2, 0, 0.36, 0.42);
+            sim.ticks(3); // interpolation delay
+            double vz = 0.42, vy = 0.36;
+            for (int t = 0; t < 8; t++) {
+                v.z += vz;
+                v.y = Math.max(64, v.y + vy);
+                vy = (vy - 0.08) * 0.98;
+                vz *= 0.91;
+                sim.tick();
+            }
+            v.y = 64;
+            sim.ticks(10);
+            a.z = v.z - 2.5;
+        }
+        assertFalse(sim.flagged("Velocity"), sim.alerts.toString());
+    }
+
+    // ------------------------------------------------------------------ movement
+
+    @Test
+    void speedFlagsFastMovement() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot p = sim.player(1, "Speedy", 0.5, 64, 0.5);
+        sim.ticks(15);
+        for (int i = 0; i < 100; i++) {
+            p.x += 0.9;
+            sim.tick();
+        }
+        assertTrue(sim.flagged("Speed"), sim.alerts.toString());
+    }
+
+    @Test
+    void speedIgnoresSprintJumping() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot p = sim.player(1, "Runner", 0.5, 64, 0.5);
+        sim.ticks(15);
+        for (int i = 0; i < 200; i++) {
+            p.x += (i % 12 == 0) ? 0.6 : 0.33;
+            sim.tick();
+        }
+        assertFalse(sim.flagged("Speed"), sim.alerts.toString());
+    }
+
+    @Test
+    void flyFlagsHovering() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot p = sim.player(1, "Flyer", 0.5, 70, 0.5);
+        sim.ticks(15);
+        for (int i = 0; i < 200; i++) {
+            p.x += 0.2;
+            p.y += Math.sin(i * 0.3) * 0.05;
+            sim.tick();
+        }
+        assertTrue(sim.flagged("Fly"), sim.alerts.toString());
+    }
+
+    @Test
+    void flyIgnoresJumpingAndFalling() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot p = sim.player(1, "Jumper", 0.5, 64, 0.5);
+        sim.ticks(15);
+        for (int j = 0; j < 10; j++) {
+            double vy = 0.42 + 0.3; // jump boost
+            do {
+                p.y += vy;
+                vy = (vy - 0.08) * 0.98;
+                p.x += 0.3;
+                sim.tick();
+            } while (p.y > 64);
+            p.y = 64;
+            sim.ticks(2);
+        }
+        // fall off a 60 block tower
+        p.y = 124;
+        sim.ticks(1);
+        double vy = 0;
+        while (p.y > 64) {
+            p.y = Math.max(64, p.y + vy);
+            vy = (vy - 0.08) * 0.98;
+            sim.tick();
+        }
+        assertFalse(sim.flagged("Fly"), sim.alerts.toString());
+    }
+
+    @Test
+    void noSlowFlagsFastEating() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot p = sim.player(1, "Eater", 0.5, 64, 0.5);
+        sim.ticks(15);
+        p.usingItem = true;
+        for (int i = 0; i < 100; i++) {
+            p.x += 0.28;
+            sim.tick();
+        }
+        assertTrue(sim.flagged("NoSlow"), sim.alerts.toString());
+    }
+
+    @Test
+    void noSlowIgnoresSlowEating() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot p = sim.player(1, "Eater", 0.5, 64, 0.5);
+        sim.ticks(15);
+        p.usingItem = true;
+        for (int i = 0; i < 100; i++) {
+            p.x += 0.065;
+            sim.tick();
+        }
+        assertFalse(sim.flagged("NoSlow"), sim.alerts.toString());
+    }
+
+    @Test
+    void sprintFlagsBackwardsSprinting() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot p = sim.player(1, "Omni", 0.5, 64, 0.5);
+        sim.ticks(15);
+        p.sprinting = true;
+        p.yaw = 0; // facing +z
+        for (int i = 0; i < 100; i++) {
+            p.z -= 0.28;
+            sim.tick();
+        }
+        assertTrue(sim.flagged("Sprint"), sim.alerts.toString());
+    }
+
+    @Test
+    void sprintIgnoresForwardSprinting() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot p = sim.player(1, "Runner", 0.5, 64, 0.5);
+        sim.ticks(15);
+        p.sprinting = true;
+        p.yaw = 0;
+        for (int i = 0; i < 100; i++) {
+            p.z += 0.28;
+            sim.tick();
+        }
+        assertFalse(sim.flagged("Sprint"), sim.alerts.toString());
+    }
+
+    private static void bridge(Sim sim, float pitch, float yaw) {
+        PlayerSnapshot p = sim.player(1, "Bridger", 0.5, 64, 0.5);
+        sim.ticks(15);
+        p.pitch = pitch;
+        p.yaw = yaw;
+        for (int i = 1; i < 25; i++) {
+            int bz = i;
+            sim.set(0, 63, bz, BlockKind.SOLID);
+            sim.engine.onBlockPlaced(0, 63, bz);
+            for (int t = 0; t < 4; t++) {
+                p.z += 0.25;
+                sim.tick();
+            }
+        }
+    }
+
+    @Test
+    void scaffoldFlagsPlacingWithoutLooking() {
+        Sim sim = new Sim(false);
+        for (int z = 1; z < 30; z++) sim.set(0, 63, z, BlockKind.AIR);
+        bridge(sim, -10f, 0f); // looking forward and slightly up
+        assertTrue(sim.flagged("Scaffold"), sim.alerts.toString());
+    }
+
+    @Test
+    void scaffoldIgnoresBackwardsBridging() {
+        Sim sim = new Sim(true);
+        for (int z = 1; z < 30; z++) sim.set(0, 63, z, BlockKind.AIR);
+        bridge(sim, 78f, 180f); // classic: facing backwards, looking down at the edge
+        assertFalse(sim.flagged("Scaffold"), sim.alerts.toString());
+    }
+
+    @Test
+    void ignoredPlayersAreNeverFlagged() {
+        Sim sim = new Sim(true);
+        sim.config.set("ignore.players", "speedy, other");
+        PlayerSnapshot p = sim.player(1, "Speedy", 0.5, 64, 0.5);
+        sim.ticks(15);
+        for (int i = 0; i < 100; i++) {
+            p.x += 0.9;
+            sim.tick();
+        }
+        assertTrue(sim.alerts.isEmpty(), sim.alerts.toString());
+    }
+
+    @Test
+    void creativePlayersAreExemptFromMovement() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot p = sim.player(1, "Builder", 0.5, 80, 0.5);
+        p.gameMode = PlayerSnapshot.CREATIVE;
+        sim.ticks(15);
+        for (int i = 0; i < 100; i++) {
+            p.x += 0.9;
+            sim.tick();
+        }
+        assertTrue(sim.alerts.isEmpty(), sim.alerts.toString());
+    }
+}
