@@ -58,8 +58,8 @@ public final class LegacyClient {
         config = new HDConfig();
         engine = new Engine(config, new AlertSink() {
             @Override
-            public void alert(String player, String check, String detail, double vl) {
-                LegacyClient.alert(player, check, detail, vl);
+            public void alert(String player, String check, String detail, double vl, boolean belowThreshold) {
+                LegacyClient.alert(player, check, detail, vl, belowThreshold);
             }
         });
         config.load(configFile);
@@ -141,6 +141,7 @@ public final class LegacyClient {
         s.riding = p.vehicle != null;
         //#endif
         s.sleeping = p.isSleeping();
+        s.invisible = p.isInvisible();
         if (held != null && held.getItem() != null) {
             //#if MC >= 1.13
             //$$ Object id = Registry.ITEM.getId(held.getItem());
@@ -260,9 +261,9 @@ public final class LegacyClient {
         }
     }
 
-    static void alert(String player, String check, String detail, double vl) {
-        LOG.info("[alert] {} failed {} ({}) VL {}", player, check, detail, vl);
-        String msg = "\u00a78[\u00a7cHD\u00a78] \u00a7f" + player + " \u00a77failed \u00a7c" + check
+    static void alert(String player, String check, String detail, double vl, boolean belowThreshold) {
+        LOG.info((belowThreshold ? "[flag] " : "[alert] ") + "{} failed {} ({}) VL {}", player, check, detail, vl);
+        String msg = (belowThreshold ? "\u00a78[\u00a77HD?\u00a78] \u00a77" : "\u00a78[\u00a7cHD\u00a78] \u00a7f") + player + " \u00a77failed \u00a7c" + check
                 + " \u00a77(" + detail + ")" + String.format(Locale.ROOT, " \u00a78VL %.1f", vl);
         MinecraftClient.getInstance().inGameHud.getChatHud().addMessage(new LiteralText(msg));
     }

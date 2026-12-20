@@ -52,6 +52,8 @@ public final class Engine {
     private final List<AttackEvent> tickAttacks = new ArrayList<AttackEvent>();
     private int localAttackTarget = -1;
     private long localAttackTick = Long.MIN_VALUE / 2;
+    /** Someone took damage in this world: it's a PvP world, not a lobby. */
+    private boolean combatWorld;
     private NanoClock nanoClock = new NanoClock() {
         @Override
         public long nanos() {
@@ -92,6 +94,9 @@ public final class Engine {
     public List<Check> checks() { return Collections.unmodifiableList(checks); }
     public long nanos() { return nanoClock.nanos(); }
 
+    /** False until someone takes damage in this world (lobbies stay false). */
+    public boolean combatWorld() { return combatWorld; }
+
     public TrackedPlayer player(int id) {
         if (local != null && local.entityId == id) return local;
         return players.get(id);
@@ -109,6 +114,7 @@ public final class Engine {
         tickAttacks.clear();
         local = null;
         localAttackTarget = -1;
+        combatWorld = false;
         // violation levels survive world changes on purpose (same server, new dimension)
     }
 
@@ -265,7 +271,10 @@ public final class Engine {
      */
     public synchronized void onHurt(int victimId, Box victimBox, int attackerId) {
         TrackedPlayer victim = player(victimId);
-        if (victim != null) victim.lastHurtTick = tick;
+        if (victim != null) {
+            victim.lastHurtTick = tick;
+            combatWorld = true;
+        }
         if (attackerId == NOT_MELEE) return;
         if (attackerId >= 0) {
             if (attackerId == victimId) return;

@@ -28,7 +28,7 @@ final class Sim {
     Sim(boolean debug) {
         engine = new Engine(config, new AlertSink() {
             @Override
-            public void alert(String playerName, String checkName, String detail, double vl) {
+            public void alert(String playerName, String checkName, String detail, double vl, boolean belowThreshold) {
                 alerts.add(checkName + ":" + playerName + ":" + detail);
             }
         });
@@ -45,6 +45,7 @@ final class Sim {
             }
         });
         config.set("alerts.debug", String.valueOf(debug));
+        config.set("movement.onlyInCombatWorlds", "false"); // most tests check movement directly
         local = player(0, "Me", 1000, 64, 1000);
         players.remove(0);
     }

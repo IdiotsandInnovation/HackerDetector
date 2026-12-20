@@ -27,6 +27,7 @@ final class Movement {
     static boolean exempt(Engine e, TrackedPlayer p, int velocityTicks, int specialTicks) {
         PlayerSnapshot s = p.current();
         return s == null
+                || (!e.combatWorld() && e.config().getBool("movement.onlyInCombatWorlds"))
                 || s.exemptFromMovement()
                 || within(e, p.lastExemptTick, 20)
                 || within(e, p.firstSeenTick, 10)

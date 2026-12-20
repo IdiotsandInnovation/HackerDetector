@@ -26,8 +26,9 @@ public final class HDConfig {
     public HDConfig() {
         define("alerts.enabled", "true", "Master switch for chat alerts.");
         define("alerts.cooldownSeconds", "3", "Minimum seconds between two alerts for the same player and check.");
-        define("alerts.debug", "false", "Alert on every single flag, ignoring thresholds (noisy, for tuning).");
+        define("alerts.debug", "false", "Show every single flag in chat, even below the alert threshold (shown as [HD?]). Noisy; for tuning.");
         define("ignore.players", "", "Comma separated player names that are never checked (e.g. friends with /fly).");
+        define("movement.onlyInCombatWorlds", "true", "Run Speed/Fly/NoSlow/Sprint/FakeLag only once someone has taken damage in the current world. Keeps lobbies (where flying and speed are allowed) quiet.");
     }
 
     /** Registers a key with a default. Safe to call multiple times. */

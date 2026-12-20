@@ -500,6 +500,37 @@ class ChecksTest {
         assertFalse(sim.flagged("Scaffold"), sim.alerts.toString());
     }
 
+    private static void hover(Sim sim, PlayerSnapshot p, int ticks) {
+        for (int i = 0; i < ticks; i++) {
+            p.x += 0.2;
+            sim.tick();
+        }
+    }
+
+    @Test
+    void movementChecksWaitForACombatWorld() {
+        Sim sim = new Sim(true);
+        sim.config.set("movement.onlyInCombatWorlds", "true");
+        PlayerSnapshot p = sim.player(1, "LobbyFlyer", 0.5, 70, 0.5);
+        PlayerSnapshot q = sim.player(2, "Other", 30.5, 64, 0.5);
+        sim.ticks(15);
+        hover(sim, p, 200); // a lobby: flying is allowed and nobody ever takes damage
+        assertTrue(sim.alerts.isEmpty(), sim.alerts.toString());
+        sim.engine.onHurt(2, q.box(), Engine.NOT_MELEE); // first damage: now it's a PvP world
+        hover(sim, p, 200);
+        assertTrue(sim.flagged("Fly"), sim.alerts.toString());
+    }
+
+    @Test
+    void invisiblePlayersAreExemptFromMovement() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot p = sim.player(1, "Spectator", 0.5, 70, 0.5);
+        p.invisible = true;
+        sim.ticks(15);
+        hover(sim, p, 200);
+        assertTrue(sim.alerts.isEmpty(), sim.alerts.toString());
+    }
+
     @Test
     void ignoredPlayersAreNeverFlagged() {
         Sim sim = new Sim(true);

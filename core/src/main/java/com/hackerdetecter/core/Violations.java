@@ -45,9 +45,14 @@ public final class Violations {
         boolean debug = c.getBool("alerts.debug");
         double threshold = c.getDouble(check.key() + ".threshold");
         long cooldown = (long) (c.getDouble("alerts.cooldownSeconds") * 1000);
-        if ((debug || v[0] >= threshold) && now - (long) v[2] >= cooldown && c.getBool("alerts.enabled")) {
+        if (!c.getBool("alerts.enabled")) return;
+        boolean real = v[0] >= threshold;
+        if (real && now - (long) v[2] >= cooldown) {
             v[2] = now;
-            engine.sink().alert(p.name, check.name(), detail, Math.round(v[0] * 10) / 10.0);
+            engine.sink().alert(p.name, check.name(), detail, Math.round(v[0] * 10) / 10.0, false);
+        } else if (debug) {
+            // debug: every single flag, no cooldown
+            engine.sink().alert(p.name, check.name(), detail, Math.round(v[0] * 10) / 10.0, !real);
         }
     }
 

@@ -75,8 +75,8 @@ public final class McClient {
         config = new HDConfig();
         engine = new Engine(config, new AlertSink() {
             @Override
-            public void alert(String player, String check, String detail, double vl) {
-                McClient.alert(player, check, detail, vl);
+            public void alert(String player, String check, String detail, double vl, boolean belowThreshold) {
+                McClient.alert(player, check, detail, vl, belowThreshold);
             }
         });
         config.load(configFile); // after Engine so every check's keys are written
@@ -158,6 +158,7 @@ public final class McClient {
         s.riding = p.isPassenger();
         s.sleeping = p.isSleeping();
         s.swimming = p.isSwimming();
+        s.invisible = p.isInvisible();
         //#if MC >= 1.19.3
         s.heldItem = BuiltInRegistries.ITEM.getKey(p.getMainHandItem().getItem()).toString();
         //#else
@@ -213,8 +214,8 @@ public final class McClient {
         int attacker;
         if (cause instanceof Player && cause == source.getDirectEntity() && source.is(DamageTypes.PLAYER_ATTACK)) {
             attacker = cause.getId();
-        } else if (cause == null && source.is(DamageTypes.GENERIC)) {
-            // no source at all: typically a ViaVersion proxy for an old server, which can't say who hit
+        } else if (cause == null) {
+            // no source at all: an old server behind ViaVersion/ViaFabricPlus (e.g. Hypixel), which can't say who hit
             attacker = Engine.UNKNOWN_ATTACKER;
         } else {
             attacker = Engine.NOT_MELEE;
@@ -288,9 +289,9 @@ public final class McClient {
         }
     }
 
-    static void alert(String player, String check, String detail, double vl) {
-        LOG.info("[alert] " + player + " failed " + check + " (" + detail + ") VL " + vl);
-        String text = "\u00a78[\u00a7cHD\u00a78] \u00a7f" + player + " \u00a77failed \u00a7c" + check
+    static void alert(String player, String check, String detail, double vl, boolean belowThreshold) {
+        LOG.info((belowThreshold ? "[flag] " : "[alert] ") + player + " failed " + check + " (" + detail + ") VL " + vl);
+        String text = (belowThreshold ? "\u00a78[\u00a77HD?\u00a78] \u00a77" : "\u00a78[\u00a7cHD\u00a78] \u00a7f") + player + " \u00a77failed \u00a7c" + check
                 + " \u00a77(" + detail + ")" + String.format(Locale.ROOT, " \u00a78VL %.1f", vl);
         Minecraft mc = Minecraft.getInstance();
         //#if MC >= 26.2

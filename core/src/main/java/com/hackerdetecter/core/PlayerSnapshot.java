@@ -32,6 +32,8 @@ public final class PlayerSnapshot {
     public boolean riding;
     public boolean sleeping;
     public boolean swimming;
+    /** Invisibility potion, or a minigame's invisible flying spectators. */
+    public boolean invisible;
     /** Holding something that can damage/knock back from range (bow, rod, snowball, spear, ...). */
     public boolean holdingRangedItem;
     /** Registry id of the main hand item, e.g. "minecraft:diamond_sword", or "" if unknown. */
@@ -55,7 +57,7 @@ public final class PlayerSnapshot {
     }
 
     public boolean exemptFromMovement() {
-        return gameMode == CREATIVE || gameMode == SPECTATOR || riding || gliding || spinAttack || sleeping;
+        return gameMode == CREATIVE || gameMode == SPECTATOR || riding || gliding || spinAttack || sleeping || invisible;
     }
 
     public PlayerSnapshot copy() {
@@ -68,6 +70,7 @@ public final class PlayerSnapshot {
         s.onGround = onGround; s.sprinting = sprinting; s.sneaking = sneaking;
         s.usingItem = usingItem; s.gliding = gliding; s.spinAttack = spinAttack;
         s.riding = riding; s.sleeping = sleeping; s.swimming = swimming;
+        s.invisible = invisible;
         s.holdingRangedItem = holdingRangedItem; s.heldItem = heldItem;
         s.gameMode = gameMode;
         s.knockbackResistance = knockbackResistance;

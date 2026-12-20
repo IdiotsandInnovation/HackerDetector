@@ -51,6 +51,7 @@ public final class FakeLagCheck extends Check {
         long minFreeze = Math.max(3, cfg().getInt("fakelag.minFreezeTicks"));
         if (gap < minFreeze || gap > 60 || prevSpeed < 0.1) return;
         if (now.exemptFromMovement() || Movement.within(engine, p.lastTeleportTick, 2)) return;
+        if (!engine.combatWorld() && cfg().getBool("movement.onlyInCombatWorlds")) return;
         double need = Math.max(cfg().getDouble("fakelag.minJump"), 0.6 * gap * prevSpeed);
         if (jump < need || !othersMovedDuring(p, gap)) return;
         flag(p, 1, String.format(Locale.ROOT, "froze %dms, then jumped %.1f blocks", gap * 50, jump));
