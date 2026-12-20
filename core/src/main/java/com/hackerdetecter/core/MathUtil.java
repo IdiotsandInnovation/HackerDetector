@@ -39,19 +39,34 @@ public final class MathUtil {
     }
 
     /**
-     * How many degrees the look direction of {@code s} is away from touching {@code target}.
-     * 0 when the crosshair ray (out to 8 blocks) intersects the box.
+     * How many degrees the look direction of {@code s} is away from touching {@code target}:
+     * 0 when the crosshair ray (out to 8 blocks) intersects the box, otherwise the smallest angle
+     * between the look direction and any point of the box.
      */
     public static double angleOffBox(PlayerSnapshot s, Box target) {
         double ex = s.x, ey = s.eyeY(), ez = s.z;
         double[] look = s.look();
         if (target.rayHits(ex, ey, ez, look[0], look[1], look[2], 8.0)) return 0;
-        double[] toCenter = {target.centerX() - ex, target.centerY() - ey, target.centerZ() - ez};
-        double dist = Math.sqrt(toCenter[0] * toCenter[0] + toCenter[1] * toCenter[1] + toCenter[2] * toCenter[2]);
-        double hw = (target.maxX - target.minX) / 2, hh = (target.maxY - target.minY) / 2;
-        double radius = Math.sqrt(hw * hw + hh * hh);
-        double angularRadius = dist <= radius ? 90 : Math.toDegrees(Math.asin(radius / dist));
-        return Math.max(0, angle(look, toCenter) - angularRadius);
+        if (target.distanceTo(ex, ey, ez) == 0) return 0;
+        // the closest direction lies on the box surface; a fine grid over the box is accurate to well under a degree
+        final int n = 12;
+        double best = 180;
+        double[] dir = new double[3];
+        for (int i = 0; i <= n; i++) {
+            double x = target.minX + (target.maxX - target.minX) * i / n;
+            for (int j = 0; j <= n; j++) {
+                double y = target.minY + (target.maxY - target.minY) * j / n;
+                for (int k = 0; k <= n; k++) {
+                    if (i != 0 && i != n && j != 0 && j != n && k != 0 && k != n) continue; // surface only
+                    double z = target.minZ + (target.maxZ - target.minZ) * k / n;
+                    dir[0] = x - ex;
+                    dir[1] = y - ey;
+                    dir[2] = z - ez;
+                    best = Math.min(best, angle(look, dir));
+                }
+            }
+        }
+        return best;
     }
 
     public static double hypot(double a, double b) {

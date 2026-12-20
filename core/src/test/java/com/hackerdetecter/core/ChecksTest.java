@@ -34,6 +34,26 @@ class ChecksTest {
     }
 
     @Test
+    void reachFlagsAnythingOver2point9() {
+        Sim sim = new Sim(true);
+        fight(sim, 3.3, false, 1); // centre 3.3 away -> hitbox ~3.0 away
+        assertTrue(sim.flagged("Reach"), sim.alerts.toString());
+    }
+
+    @Test
+    void reachOnlyCountsHitsWithin5DegreesOfTheCrosshair() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot a = sim.player(1, "Attacker", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "Victim", 0.5, 64, 4.6);
+        Sim.aim(a, v);
+        a.yaw += 20; // hitbox well outside 5 degrees of the crosshair, the whole time
+        sim.ticks(15);
+        sim.hitExact(a, v);
+        sim.ticks(5);
+        assertFalse(sim.flagged("Reach"), sim.alerts.toString());
+    }
+
+    @Test
     void reachIgnoresLegitHits() {
         Sim sim = new Sim(true);
         fight(sim, 3.0, false, 10); // centre 3.0 away -> hitbox ~2.7 away
@@ -473,6 +493,7 @@ class ChecksTest {
         sim.ticks(15);
         p.pitch = pitch;
         p.yaw = yaw;
+        sim.ticks(2); // turned around before the first placement, like a real player
         for (int i = 1; i < 25; i++) {
             int bz = i;
             sim.set(0, 63, bz, BlockKind.SOLID);

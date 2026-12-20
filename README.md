@@ -10,7 +10,7 @@ A client-side mod that watches other players on a multiplayer server and warns y
 
 | Check | Catches | How |
 |---|---|---|
-| **Reach** | Reach / hitbox expansion | Measures the distance from the attacker's eyes to the victim's hitbox at the moment of the hit. It uses the closest position from the last few ticks, so latency works in the attacker's favour. |
+| **Reach** | Reach / hitbox expansion | Flags any hit from more than **2.9 blocks** away, measured from the attacker's eyes to the victim's hitbox. A hit only counts as an attack if the victim's hitbox was within **5°** of the attacker's crosshair. Vanilla allows 3.0 blocks, so hits between 2.9 and 3.0 can be legit. The distance uses the closest position from the last few ticks, so latency works in the attacker's favour. Tune with `reach.max` and `reach.maxAngle`. |
 | **KillAura** | Kill aura, multi-aura | Flags hits landed while the crosshair is far from the victim, and hits on two targets far apart within a few ticks. Sweep attacks are allowed for. |
 | **Aim** | Aim assist, aimbot | Flags yaw that stays locked on the centre of a strafing target tick after tick, and huge single-tick snaps that land exactly on target right before a hit. |
 | **AutoClicker** | Autoclickers | Flags sustained CPS above a limit, and click intervals too regular for a human. |
