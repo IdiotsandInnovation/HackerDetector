@@ -38,6 +38,8 @@ public final class PlayerSnapshot {
     public String heldItem = "";
 
     public int gameMode = GAMEMODE_UNKNOWN;
+    /** 0..1, e.g. 0.1 per worn netherite armor piece. Knockback is scaled by (1 - this). */
+    public double knockbackResistance;
 
     public Box box() {
         return Box.ofEntity(x, y, z, width, height);
@@ -68,6 +70,7 @@ public final class PlayerSnapshot {
         s.riding = riding; s.sleeping = sleeping; s.swimming = swimming;
         s.holdingRangedItem = holdingRangedItem; s.heldItem = heldItem;
         s.gameMode = gameMode;
+        s.knockbackResistance = knockbackResistance;
         return s;
     }
 }

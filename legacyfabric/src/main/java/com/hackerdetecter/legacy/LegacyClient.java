@@ -182,12 +182,17 @@ public final class LegacyClient {
         if (e == null) return;
         net.minecraft.util.math.Box b = e.getBoundingBox();
         // 1.8 servers do not say who the attacker was; the engine infers it from swings + knockback
-        engine.onHurt(e.getEntityId(), new Box(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ), -1, false);
+        engine.onHurt(e.getEntityId(), new Box(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ), Engine.UNKNOWN_ATTACKER);
     }
 
     public static void onVelocity(int entityId, int vx, int vy, int vz) {
         if (!ready()) return;
         engine.onVelocity(entityId, vx / 8000.0, vy / 8000.0, vz / 8000.0);
+    }
+
+    /** You attacked an entity: lets the anti-knockback check judge players you hit. */
+    public static void onLocalAttack(Entity target) {
+        if (ready() && target != null) engine.onLocalAttack(target.getEntityId());
     }
 
     /** The local player's own swings, used to avoid blaming others for our hits. */

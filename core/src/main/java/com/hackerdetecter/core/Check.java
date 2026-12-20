@@ -53,9 +53,18 @@ public abstract class Check {
      */
     public void onAttack(AttackEvent primary, List<AttackEvent> all) {}
 
+    /**
+     * Any melee hit (by anyone, including you) on a tracked, checkable player. Used to judge how the victim reacts.
+     * Called after {@link #onAttack}.
+     */
+    public void onPlayerHit(AttackEvent e) {}
+
     public void onSwing(TrackedPlayer p, long nanos) {}
 
-    /** Server-sent velocity for a player that was hurt within the last few ticks. */
+    /**
+     * Server-sent velocity for a player that was hurt within the last few ticks. Rare in PvP: vanilla sends
+     * player-vs-player knockback only to the victim, so other clients normally never get this.
+     */
     public void onKnockback(TrackedPlayer p, double vx, double vy, double vz) {}
 
     /** A non-solid block just became solid, directly under {@code p}'s feet. */

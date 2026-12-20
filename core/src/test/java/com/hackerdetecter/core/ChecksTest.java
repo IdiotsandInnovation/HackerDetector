@@ -69,7 +69,7 @@ class ChecksTest {
     }
 
     @Test
-    void legacyAttributionUsesKnockbackDirection() {
+    void legacyAttributionPicksTheOnlySwinger() {
         Sim sim = new Sim(false);
         PlayerSnapshot a = sim.player(1, "Attacker", 0.5, 64, 0.5);
         PlayerSnapshot b = sim.player(3, "Bystander", 5.5, 64, 5.5);
@@ -77,11 +77,25 @@ class ChecksTest {
         sim.ticks(15);
         Engine.PendingHurt h = new Engine.PendingHurt(2, v.box(), sim.engine.tick(), sim.nanos);
         sim.engine.onSwing(1);
+        assertSame(sim.engine.player(1), sim.engine.attribute(h));
+    }
+
+    @Test
+    void legacyAttributionPrefersWhoIsLookingAndDropsAmbiguousHits() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot a = sim.player(1, "Attacker", 0.5, 64, 0.5);
+        PlayerSnapshot b = sim.player(3, "Bystander", 4.5, 64, 4.5);
+        PlayerSnapshot v = sim.player(2, "Victim", 0.5, 64, 3.0);
+        Sim.aim(a, v);
+        b.yaw = 0; // looking away (+z)
+        sim.ticks(15);
+        Engine.PendingHurt h = new Engine.PendingHurt(2, v.box(), sim.engine.tick(), sim.nanos);
+        sim.engine.onSwing(1);
         sim.engine.onSwing(3);
-        // knockback towards +z: away from Attacker (south of victim), not from Bystander (east)
-        assertSame(sim.engine.player(1), sim.engine.attributeByKnockback(h, 0, 0.4));
-        // knockback that matches nobody
-        assertNull(sim.engine.attributeByKnockback(h, 0.3, -0.3));
+        assertSame(sim.engine.player(1), sim.engine.attribute(h));
+        Sim.aim(b, v); // now both are looking at the victim
+        sim.tick();
+        assertNull(sim.engine.attribute(new Engine.PendingHurt(2, v.box(), sim.engine.tick(), sim.nanos)));
     }
 
     @Test
@@ -93,10 +107,7 @@ class ChecksTest {
         for (int i = 0; i < 5; i++) {
             Sim.aim(a, v);
             sim.tick();
-            sim.engine.onSwing(1);
-            sim.engine.onHurt(2, v.box(), -1, false);
-            sim.tick();
-            sim.engine.onVelocity(2, 0, 0.36, 0.4);
+            sim.hitLegacy(a, v); // no velocity packet: vanilla never sends PvP knockback to bystanders
             sim.ticks(15);
         }
         assertTrue(sim.flagged("Reach"), sim.alerts.toString());
@@ -203,7 +214,6 @@ class ChecksTest {
             Sim.aim(a, v);
             sim.tick();
             sim.hitExact(a, v);
-            sim.engine.onVelocity(2, 0, 0.36, 0.42);
             sim.ticks(25);
         }
         assertTrue(sim.flagged("Velocity"), sim.alerts.toString());
@@ -219,8 +229,7 @@ class ChecksTest {
             Sim.aim(a, v);
             sim.tick();
             sim.hitExact(a, v);
-            sim.engine.onVelocity(2, 0, 0.36, 0.42);
-            sim.ticks(3); // interpolation delay
+            sim.ticks(3); // latency
             double vz = 0.42, vy = 0.36;
             for (int t = 0; t < 8; t++) {
                 v.z += vz;
@@ -234,6 +243,108 @@ class ChecksTest {
             a.z = v.z - 2.5;
         }
         assertFalse(sim.flagged("Velocity"), sim.alerts.toString());
+    }
+
+    @Test
+    void velocityFlagsIgnoredKnockbackOnLegacyServers() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot a = sim.player(1, "Attacker", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "NoKB", 0.5, 64, 3.0);
+        sim.ticks(15);
+        for (int i = 0; i < 5; i++) {
+            Sim.aim(a, v);
+            sim.tick();
+            sim.hitLegacy(a, v);
+            sim.ticks(12);
+        }
+        assertTrue(sim.flagged("Velocity"), sim.alerts.toString());
+    }
+
+    @Test
+    void velocityFlagsIgnoredKnockbackFromYourOwnHits() {
+        Sim sim = new Sim(false);
+        PlayerSnapshot v = sim.player(2, "NoKB", sim.local.x, 64, sim.local.z + 2.5);
+        sim.ticks(15);
+        for (int i = 0; i < 5; i++) {
+            sim.engine.onLocalAttack(2);
+            sim.engine.onHurt(2, v.box(), Engine.UNKNOWN_ATTACKER);
+            sim.ticks(12);
+        }
+        assertTrue(sim.flagged("Velocity"), sim.alerts.toString());
+    }
+
+    @Test
+    void velocityIgnoresNetheriteKnockbackResistance() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot a = sim.player(1, "Attacker", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "Tank", 0.5, 64, 3.0);
+        v.knockbackResistance = 1.0; // e.g. modded / attribute-boosted: no knockback expected at all
+        sim.ticks(15);
+        for (int i = 0; i < 5; i++) {
+            Sim.aim(a, v);
+            sim.tick();
+            sim.hitExact(a, v);
+            sim.ticks(12);
+        }
+        assertFalse(sim.flagged("Velocity"), sim.alerts.toString());
+    }
+
+    // ------------------------------------------------------------------ fake lag
+
+    private static void fakeLag(Sim sim, boolean everyoneFreezes) {
+        PlayerSnapshot p = sim.player(1, "Lagger", 0.5, 64, 0.5);
+        PlayerSnapshot other = sim.player(2, "Walker", 20.5, 64, 0.5);
+        sim.ticks(15);
+        for (int round = 0; round < 6; round++) {
+            for (int t = 0; t < 20; t++) {
+                p.x += 0.28;
+                other.z += 0.2;
+                sim.tick();
+            }
+            double held = 0;
+            for (int t = 0; t < 8; t++) { // packets held back: position frozen for 8 ticks
+                held += 0.28;
+                if (!everyoneFreezes) other.z += 0.2;
+                sim.tick();
+            }
+            p.x += held + 0.28; // burst release
+            other.z += everyoneFreezes ? 8 * 0.2 : 0.2;
+            sim.tick();
+        }
+    }
+
+    @Test
+    void fakeLagFlagsFreezeThenJump() {
+        Sim sim = new Sim(false);
+        fakeLag(sim, false);
+        assertTrue(sim.flagged("FakeLag"), sim.alerts.toString());
+    }
+
+    @Test
+    void fakeLagIgnoresServerLagSpikes() {
+        Sim sim = new Sim(true);
+        fakeLag(sim, true);
+        assertFalse(sim.flagged("FakeLag"), sim.alerts.toString());
+    }
+
+    @Test
+    void fakeLagIgnoresStopAndGo() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot p = sim.player(1, "Walker", 0.5, 64, 0.5);
+        sim.player(2, "Other", 20.5, 64, 0.5);
+        sim.ticks(15);
+        for (int round = 0; round < 6; round++) {
+            for (int t = 0; t < 20; t++) {
+                p.x += 0.28;
+                sim.players.get(2).z += 0.2;
+                sim.tick();
+            }
+            for (int t = 0; t < 10; t++) {
+                sim.players.get(2).z += 0.2;
+                sim.tick(); // standing still
+            }
+        }
+        assertFalse(sim.flagged("FakeLag"), sim.alerts.toString());
     }
 
     // ------------------------------------------------------------------ movement

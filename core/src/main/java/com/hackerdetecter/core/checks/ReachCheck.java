@@ -24,7 +24,8 @@ public final class ReachCheck extends Check {
     @Override
     public void onAttack(AttackEvent primary, List<AttackEvent> all) {
         PlayerSnapshot a = primary.attacker.current();
-        if (a.gameMode == PlayerSnapshot.GAMEMODE_UNKNOWN || a.gameMode == PlayerSnapshot.SPECTATOR) return;
+        // unknown mode (not in the tab list, common on minigame servers) is judged as survival
+        if (a.gameMode == PlayerSnapshot.SPECTATOR) return;
         if (a.heldItem.contains("spear")) return; // spears (1.21.11+) have extended reach
         double max = a.gameMode == PlayerSnapshot.CREATIVE ? cfg().getDouble("reach.creativeMax") : cfg().getDouble("reach.max");
         if (!primary.exact) max += cfg().getDouble("reach.inferredMargin");

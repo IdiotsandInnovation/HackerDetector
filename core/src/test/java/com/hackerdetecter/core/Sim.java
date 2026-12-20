@@ -91,7 +91,13 @@ final class Sim {
 
     void hitExact(PlayerSnapshot attacker, PlayerSnapshot victim) {
         engine.onSwing(attacker.entityId);
-        engine.onHurt(victim.entityId, victim.box(), attacker.entityId, true);
+        engine.onHurt(victim.entityId, victim.box(), attacker.entityId);
+    }
+
+    /** Pre-1.19.4 style: swing + anonymous hurt, no knockback packet (what observers really get in PvP). */
+    void hitLegacy(PlayerSnapshot attacker, PlayerSnapshot victim) {
+        engine.onSwing(attacker.entityId);
+        engine.onHurt(victim.entityId, victim.box(), Engine.UNKNOWN_ATTACKER);
     }
 
     boolean flagged(String check) {

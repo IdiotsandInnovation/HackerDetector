@@ -32,6 +32,8 @@ final class Movement {
                 || within(e, p.firstSeenTick, 10)
                 || within(e, p.lastTeleportTick, 10)
                 || within(e, p.lastVelocityTick, velocityTicks)
+                // PvP knockback is never sent to us, so treat every hurt as a possible knockback
+                || within(e, p.lastHurtTick, velocityTicks)
                 || within(e, p.lastSpecialTick, specialTicks);
     }
 }

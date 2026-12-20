@@ -36,6 +36,11 @@ public final class TrackedPlayer {
     /** Last tick this player was the (attributed) attacker in a melee hit. */
     public long lastAttackTick = Long.MIN_VALUE / 2;
     public int lastVictimId = -1;
+    /** Bit i set = this player's position/rotation changed i ticks ago (bit 0 = this tick). */
+    public long moveBits;
+    /** Tick of the latest and the previous position/rotation change. */
+    public long lastMoveTick = Long.MIN_VALUE / 2;
+    public long prevMoveTick = Long.MIN_VALUE / 2;
     /** Consecutive ticks with no support block below. */
     public int airTicks;
 
@@ -94,6 +99,16 @@ public final class TrackedPlayer {
             out.add(swings[(swingHead - i + SWINGS) % SWINGS]);
         }
         return out;
+    }
+
+    /** True if this player swung within {@code window} nanos of {@code nanos} (before or after). */
+    public boolean swungNear(long nanos, long window) {
+        for (int i = 0; i < swingCount; i++) {
+            long t = swings[(swingHead - i + SWINGS) % SWINGS];
+            if (Math.abs(t - nanos) <= window) return true;
+            if (t < nanos - window) break;
+        }
+        return false;
     }
 
     public long lastSwingNanos() {

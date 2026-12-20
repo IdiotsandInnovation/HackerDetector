@@ -2,6 +2,7 @@ package com.hackerdetecter.core;
 
 import com.hackerdetecter.core.checks.AimCheck;
 import com.hackerdetecter.core.checks.AutoClickerCheck;
+import com.hackerdetecter.core.checks.FakeLagCheck;
 import com.hackerdetecter.core.checks.FlyCheck;
 import com.hackerdetecter.core.checks.KillAuraCheck;
 import com.hackerdetecter.core.checks.NoSlowCheck;
@@ -26,14 +27,17 @@ import java.util.Map;
  * <pre>
  * every client tick:   beginTick(world); updateLocal(me); update(other)...; endTick();
  * on packets:          onSwing / onHurt / onVelocity / onBlockPlaced
+ * on your own attacks: onLocalAttack
  * on world change:     reset()
  * </pre>
  */
 public final class Engine {
-    /** How long after a hurt packet we wait for the matching velocity packet (legacy attribution). */
+    /** Ticks a hurt with an unknown attacker waits for the swing packet that may follow it. */
+    private static final int RESOLVE_AFTER_TICKS = 1;
+    /** Ticks after a hurt during which a velocity packet for the victim still counts as its knockback. */
     private static final int PENDING_TICKS = 4;
-    /** Swing and hurt packets of one hit arrive within a few ms; allow for a tick of jitter. */
-    private static final long SWING_WINDOW_NANOS = 120_000_000L;
+    /** Swing and hurt packets of one hit arrive within a few ms; allow for a few ticks of jitter. */
+    private static final long SWING_WINDOW_NANOS = 150_000_000L;
 
     private final HDConfig config;
     private final AlertSink sink;
@@ -46,6 +50,8 @@ public final class Engine {
     private TrackedPlayer local;
     private final List<PendingHurt> pending = new ArrayList<PendingHurt>();
     private final List<AttackEvent> tickAttacks = new ArrayList<AttackEvent>();
+    private int localAttackTarget = -1;
+    private long localAttackTick = Long.MIN_VALUE / 2;
     private NanoClock nanoClock = new NanoClock() {
         @Override
         public long nanos() {
@@ -67,6 +73,7 @@ public final class Engine {
         checks.add(new NoSlowCheck(this));
         checks.add(new SprintCheck(this));
         checks.add(new ScaffoldCheck(this));
+        checks.add(new FakeLagCheck(this));
     }
 
     public interface NanoClock {
@@ -101,6 +108,7 @@ public final class Engine {
         pending.clear();
         tickAttacks.clear();
         local = null;
+        localAttackTarget = -1;
         // violation levels survive world changes on purpose (same server, new dimension)
     }
 
@@ -133,6 +141,13 @@ public final class Engine {
     private void ingest(TrackedPlayer p, PlayerSnapshot s) {
         PlayerSnapshot prev = p.current();
         s = s.copy();
+        boolean moved = prev == null || prev.x != s.x || prev.y != s.y || prev.z != s.z || prev.yaw != s.yaw || prev.pitch != s.pitch;
+        long skipped = p.lastSeenTick < tick ? Math.min(63, tick - p.lastSeenTick) : 1;
+        p.moveBits = (p.moveBits << skipped) | (moved ? 1 : 0);
+        if (moved) {
+            p.prevMoveTick = p.lastMoveTick;
+            p.lastMoveTick = tick;
+        }
         if (prev != null) {
             double dx = s.x - prev.x, dy = s.y - prev.y, dz = s.z - prev.z;
             if (dx * dx + dy * dy + dz * dz > 8 * 8) {
@@ -162,9 +177,18 @@ public final class Engine {
             }
         }
 
+        // hurts whose attacker the server didn't name: decide now that the matching swing has arrived
         Iterator<PendingHurt> pi = pending.iterator();
         while (pi.hasNext()) {
-            if (tick - pi.next().tick > PENDING_TICKS) pi.remove();
+            PendingHurt h = pi.next();
+            if (h.resolved) {
+                if (tick - h.tick > PENDING_TICKS) pi.remove();
+                continue;
+            }
+            if (tick - h.tick < RESOLVE_AFTER_TICKS) continue;
+            h.resolved = true;
+            TrackedPlayer attacker = attribute(h);
+            if (attacker != null) tickAttacks.add(new AttackEvent(attacker, h.victimId, player(h.victimId), h.box, tick, false));
         }
 
         if (!tickAttacks.isEmpty()) {
@@ -187,15 +211,22 @@ public final class Engine {
                 TrackedPlayer a = en.getKey();
                 a.lastAttackTick = tick;
                 a.lastVictimId = primary.victimId;
-                if (!checkable(a)) continue;
-                for (Check c : checks) {
-                    if (c.enabled()) c.onAttack(primary, all);
+                if (checkable(a)) {
+                    for (Check c : checks) {
+                        if (c.enabled()) c.onAttack(primary, all);
+                    }
+                }
+                for (AttackEvent e : all) {
+                    if (e.victim == null || !checkable(e.victim) || e.victim.lastSeenTick != tick) continue;
+                    for (Check c : checks) {
+                        if (c.enabled()) c.onPlayerHit(e);
+                    }
                 }
             }
         }
     }
 
-    private boolean checkable(TrackedPlayer p) {
+    public boolean checkable(TrackedPlayer p) {
         return !p.local && p.size() > 0 && !config.isIgnored(p.name);
     }
 
@@ -213,26 +244,44 @@ public final class Engine {
         }
     }
 
+    /** Attacker id for {@link #onHurt}: the server says the damage was not a player's melee hit (fall, arrow, ...). */
+    public static final int NOT_MELEE = -2;
+    /** Attacker id for {@link #onHurt}: the server didn't say (pre-1.19.4, or a ViaVersion server). */
+    public static final int UNKNOWN_ATTACKER = -1;
+
+    /** You attacked {@code targetId} (called when the attack is sent, before the server answers). */
+    public synchronized void onLocalAttack(int targetId) {
+        localAttackTarget = targetId;
+        localAttackTick = tick;
+        if (local != null) local.recordSwing(nanos());
+    }
+
     /**
      * An entity was hurt.
      *
      * @param victimBox  current hitbox of the victim (any entity type)
-     * @param attackerId entity id of the attacker if the server told us (1.19.4+ damage event), else -1
-     * @param melee      only meaningful if attackerId is known: true if this was a direct player melee hit
+     * @param attackerId entity id of the melee attacker if the server told us (1.19.4+ damage event),
+     *                   {@link #UNKNOWN_ATTACKER} or {@link #NOT_MELEE}
      */
-    public synchronized void onHurt(int victimId, Box victimBox, int attackerId, boolean melee) {
+    public synchronized void onHurt(int victimId, Box victimBox, int attackerId) {
         TrackedPlayer victim = player(victimId);
         if (victim != null) victim.lastHurtTick = tick;
+        if (attackerId == NOT_MELEE) return;
         if (attackerId >= 0) {
-            if (!melee || attackerId == victimId) return;
-            TrackedPlayer attacker = players.get(attackerId);
+            if (attackerId == victimId) return;
+            TrackedPlayer attacker = player(attackerId);
             if (attacker == null || attacker.size() == 0) return;
-            PlayerSnapshot a = attacker.current();
-            if (a.holdingRangedItem) return;
+            if (!attacker.local && attacker.current().holdingRangedItem) return;
             tickAttacks.add(new AttackEvent(attacker, victimId, victim, victimBox, tick, true));
-        } else {
-            pending.add(new PendingHurt(victimId, victimBox, tick, nanos()));
+            return;
         }
+        // our own hit: we know exactly what we attacked
+        if (victimId == localAttackTarget && tick - localAttackTick <= 3 && local != null && local.size() > 0) {
+            localAttackTarget = -1;
+            tickAttacks.add(new AttackEvent(local, victimId, victim, victimBox, tick, true));
+            return;
+        }
+        pending.add(new PendingHurt(victimId, victimBox, tick, nanos()));
     }
 
     /** Server-sent velocity (already divided by 8000) for any entity. */
@@ -242,16 +291,8 @@ public final class Engine {
             p.lastVelocityTick = tick;
             p.lastVelocity = new double[]{vx, vy, vz};
         }
-        PendingHurt hurt = null;
         for (PendingHurt h : pending) {
-            if (h.victimId == id) hurt = h;
-        }
-        if (hurt != null) {
-            pending.remove(hurt);
-            TrackedPlayer attacker = attributeByKnockback(hurt, vx, vz);
-            if (attacker != null && !attacker.local) {
-                tickAttacks.add(new AttackEvent(attacker, id, p, hurt.box, tick, false));
-            }
+            if (h.victimId == id && !h.resolved) h.knockback = new double[]{vx, vz};
         }
         if (p != null && tick - p.lastHurtTick <= PENDING_TICKS && checkable(p)) {
             for (Check c : checks) {
@@ -261,26 +302,65 @@ public final class Engine {
     }
 
     /**
-     * Pre-1.19.4 servers do not say who hurt whom. A melee hit makes the attacker swing and
-     * knocks the victim directly away from the attacker, so pick the swinging player whose
-     * direction best matches the knockback - and give up when it is ambiguous.
+     * Pre-1.19.4 servers only say "this entity was hurt". A melee hit makes the attacker swing in the same
+     * server tick, so the swing and hurt packets arrive together. Pick the player who swung then:
+     * <ul>
+     *   <li>if the knockback is known (rare, only for mobs/you), the one it points away from;</li>
+     *   <li>if only one player swung, that player;</li>
+     *   <li>otherwise the one whose crosshair is clearly the closest to the victim.</li>
+     * </ul>
+     * Ambiguous hits are dropped rather than guessed.
      */
-    TrackedPlayer attributeByKnockback(PendingHurt h, double vx, double vz) {
+    TrackedPlayer attribute(PendingHurt h) {
+        List<TrackedPlayer> all = new ArrayList<TrackedPlayer>(players.values());
+        if (local != null) all.add(local);
+        List<TrackedPlayer> candidates = new ArrayList<TrackedPlayer>();
+        for (TrackedPlayer c : all) {
+            if (c.entityId == h.victimId || c.size() == 0) continue;
+            if (!c.swungNear(h.nanos, SWING_WINDOW_NANOS)) continue;
+            PlayerSnapshot s = c.current();
+            if (s.holdingRangedItem) continue;
+            if (h.box.distanceTo(s.x, s.eyeY(), s.z) > 8) continue;
+            candidates.add(c);
+        }
+        if (candidates.isEmpty()) return null;
+        if (h.knockback != null) {
+            TrackedPlayer byKb = attributeByKnockback(h, candidates);
+            if (byKb != null) return byKb;
+        }
+        if (candidates.size() == 1) return candidates.get(0);
+        TrackedPlayer best = null;
+        double bestAngle = Double.MAX_VALUE, second = Double.MAX_VALUE;
+        for (TrackedPlayer c : candidates) {
+            double a = Double.MAX_VALUE;
+            for (int k = 0; k <= 2; k++) {
+                PlayerSnapshot s = c.snap(k);
+                if (s != null) a = Math.min(a, MathUtil.angleOffBox(s, h.box.expand(0.1)));
+            }
+            if (a < bestAngle) {
+                second = bestAngle;
+                bestAngle = a;
+                best = c;
+            } else if (a < second) {
+                second = a;
+            }
+        }
+        return bestAngle <= 45 && second - bestAngle >= 20 ? best : null;
+    }
+
+    /** Melee knockback pushes the victim directly away from the attacker. */
+    private TrackedPlayer attributeByKnockback(PendingHurt h, List<TrackedPlayer> candidates) {
+        double vx = h.knockback[0], vz = h.knockback[1];
         double len = MathUtil.hypot(vx, vz);
         if (len < 0.05) return null;
         double kx = vx / len, kz = vz / len;
         TrackedPlayer best = null;
         double bestScore = -2, second = -2;
-        List<TrackedPlayer> candidates = new ArrayList<TrackedPlayer>(players.values());
-        if (local != null) candidates.add(local);
         for (TrackedPlayer c : candidates) {
-            if (c.entityId == h.victimId || c.size() == 0) continue;
-            if (Math.abs(c.lastSwingNanos() - h.nanos) > SWING_WINDOW_NANOS) continue;
             PlayerSnapshot s = c.current();
-            if (s.holdingRangedItem) continue;
             double dx = h.box.centerX() - s.x, dz = h.box.centerZ() - s.z;
             double d = MathUtil.hypot(dx, dz);
-            if (d > 8 || d < 1e-3) continue;
+            if (d < 1e-3) continue;
             double score = (dx * kx + dz * kz) / d;
             if (score > bestScore) {
                 second = bestScore;
@@ -327,6 +407,9 @@ public final class Engine {
         final Box box;
         final long tick;
         final long nanos;
+        /** Horizontal knockback (vx, vz) if a velocity packet for the victim arrived; usually null in PvP. */
+        double[] knockback;
+        boolean resolved;
 
         PendingHurt(int victimId, Box box, long tick, long nanos) {
             this.victimId = victimId;

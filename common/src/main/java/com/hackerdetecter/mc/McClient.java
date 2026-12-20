@@ -12,6 +12,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
@@ -165,13 +166,32 @@ public final class McClient {
         for (String r : RANGED) {
             if (s.heldItem.contains(r)) s.holdingRangedItem = true;
         }
+        // vanilla knockback resistance from armor: 0.1 per netherite piece (equipment is visible; attributes aren't)
+        for (EquipmentSlot slot : ARMOR) {
+            if (itemId(p, slot).contains("netherite_")) s.knockbackResistance += 0.1;
+        }
         ClientPacketListener conn = Minecraft.getInstance().getConnection();
         PlayerInfo info = conn == null ? null : conn.getPlayerInfo(p.getUUID());
         s.gameMode = info == null || info.getGameMode() == null ? PlayerSnapshot.GAMEMODE_UNKNOWN : info.getGameMode().getId();
         return s;
     }
 
+    private static final EquipmentSlot[] ARMOR = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
+
+    private static String itemId(Player p, EquipmentSlot slot) {
+        //#if MC >= 1.19.3
+        return BuiltInRegistries.ITEM.getKey(p.getItemBySlot(slot).getItem()).toString();
+        //#else
+        //$$ return Registry.ITEM.getKey(p.getItemBySlot(slot).getItem()).toString();
+        //#endif
+    }
+
     // ------------------------------------------------------------------ packets (called from mixins)
+
+    /** You attacked an entity (sent to the server just now). */
+    public static void onLocalAttack(Entity target) {
+        if (ready() && target != null) engine.onLocalAttack(target.getId());
+    }
 
     public static void onSwing(int entityId) {
         if (ready()) engine.onSwing(entityId);
@@ -180,7 +200,7 @@ public final class McClient {
     /** Pre-1.19.4: the server only says "this entity was hurt"; the engine infers the attacker. */
     public static void onHurt(Entity victim) {
         if (!ready() || victim == null) return;
-        engine.onHurt(victim.getId(), box(victim), -1, false);
+        engine.onHurt(victim.getId(), box(victim), Engine.UNKNOWN_ATTACKER);
     }
 
     //#if MC >= 1.19.4
@@ -190,8 +210,16 @@ public final class McClient {
         Entity victim = lastLevel.getEntity(victimId);
         if (victim == null) return;
         Entity cause = source.getEntity();
-        boolean melee = cause instanceof Player && cause == source.getDirectEntity() && source.is(DamageTypes.PLAYER_ATTACK);
-        engine.onHurt(victimId, box(victim), melee ? cause.getId() : -1, melee);
+        int attacker;
+        if (cause instanceof Player && cause == source.getDirectEntity() && source.is(DamageTypes.PLAYER_ATTACK)) {
+            attacker = cause.getId();
+        } else if (cause == null && source.is(DamageTypes.GENERIC)) {
+            // no source at all: typically a ViaVersion proxy for an old server, which can't say who hit
+            attacker = Engine.UNKNOWN_ATTACKER;
+        } else {
+            attacker = Engine.NOT_MELEE;
+        }
+        engine.onHurt(victimId, box(victim), attacker);
     }
     //#endif
 

@@ -6,7 +6,7 @@ A client-side mod that watches other players on a multiplayer server and warns y
 [HD] SomePlayer failed Reach (3.87 blocks) VL 4.2
 ```
 
-## Checks
+## Checks (11)
 
 | Check | Catches | How |
 |---|---|---|
@@ -14,19 +14,23 @@ A client-side mod that watches other players on a multiplayer server and warns y
 | **KillAura** | Kill aura, multi-aura | Flags hits landed while the crosshair is far from the victim, and hits on two targets far apart within a few ticks. Sweep attacks are allowed for. |
 | **Aim** | Aim assist, aimbot | Flags yaw that stays locked on the centre of a strafing target tick after tick, and huge single-tick snaps that land exactly on target right before a hit. |
 | **AutoClicker** | Autoclickers | Flags sustained CPS above a limit, and click intervals too regular for a human. |
-| **Velocity** | Anti-knockback | The server tells every client how much knockback a hit should cause. This flags players who barely move along that direction. Walls are taken into account. |
+| **Velocity** | Anti-knockback | Every melee hit pushes the victim at least 0.4 blocks/tick away from the attacker. Netherite armor reduces this. The check flags players who barely move away afterwards. Walls are taken into account. It works for hits by other players and for your own hits. |
 | **Speed** | Speed hacks | Flags 1-second average horizontal speed above sprint-jumping with Speed II. |
 | **Fly** | Fly, hover | Flags players who stay in the air for 2+ seconds without falling. |
 | **NoSlow** | NoSlow | Flags full-speed walking while eating, blocking or drawing a bow. |
 | **Sprint** | Omni-sprint, silent rotations | Flags sprinting sideways or backwards relative to the rotation the server sees. |
 | **Scaffold** | Scaffold | Flags blocks placed under the player's feet while their crosshair is nowhere near them. |
+| **FakeLag** | Fake lag, blink | Flags a moving player whose updates stop for 250 ms+ and then jump the whole distance in one tick, while other players kept moving normally. A server lag spike, or your own lag, freezes everyone at once and is ignored. |
 
 Cheats that use "silent" rotations still get caught. The server relays the rotation the cheat sends, so we see exactly what the server sees.
 
 ### Combat attribution
 
+Vanilla only sends player-vs-player knockback to the victim, so other clients never see it. The checks work without it:
+
 - **1.19.4+ servers** say in the damage packet who hit whom, so combat checks know the attacker for certain.
-- **Older versions (1.8.9–1.19.3)** send only "entity was hurt". The mod infers the attacker from who swung their arm in the same instant and which direction the victim was knocked back. If more than one player could have done it, the hit is ignored. Reach gets a small extra margin in this mode.
+- **Older servers, and ViaVersion servers** send only "entity was hurt". A melee hit makes the attacker swing in the same server tick, so the mod blames the player who swung at that moment. If several players swung, it picks the one clearly aiming at the victim. Hits that are still ambiguous are ignored. Reach gets a small extra margin in this mode.
+- **Your own hits** are always known exactly, so the anti-knockback check also judges players you fight.
 
 ## Supported versions
 
@@ -70,6 +74,7 @@ This is a client. It only sees what the server sends it, so:
 
 - **Potion effects of other players aren't sent to clients.** Speed and Fly limits leave room for Speed II and Jump Boost. Levitation and server-granted `/fly` can cause false Fly and Speed flags, so use `ignore.players`.
 - Positions come from the server's relay, so very laggy players (or a laggy server) can look odd. Every check needs several violations before it alerts.
+- FakeLag can't tell a cheat from a genuinely terrible connection. It only alerts after repeated freeze-then-jump patterns.
 - Alerts are evidence, not proof. Record a clip and report players through the server's own system.
 
 ## Building
