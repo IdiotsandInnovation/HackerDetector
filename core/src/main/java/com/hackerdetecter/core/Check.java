@@ -61,6 +61,9 @@ public abstract class Check {
 
     public void onSwing(TrackedPlayer p, long nanos) {}
 
+    /** Once per client tick, after all player checks and hits (client-level checks). */
+    public void onClientTick() {}
+
     /**
      * Server-sent velocity for a player that was hurt within the last few ticks. Rare in PvP: vanilla sends
      * player-vs-player knockback only to the victim, so other clients normally never get this.

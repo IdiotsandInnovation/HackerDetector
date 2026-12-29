@@ -6,7 +6,7 @@ A client-side mod that watches other players on a multiplayer server and warns y
 [HD] SomePlayer failed Reach (3.87 blocks) VL 4.2
 ```
 
-## Checks (11)
+## Checks (12)
 
 | Check | Catches | How |
 |---|---|---|
@@ -21,6 +21,7 @@ A client-side mod that watches other players on a multiplayer server and warns y
 | **Sprint** | Omni-sprint, silent rotations | Flags sprinting sideways or backwards relative to the rotation the server sees. |
 | **Scaffold** | Scaffold | Flags blocks placed under the player's feet while their crosshair is nowhere near them. |
 | **FakeLag** | Fake lag, blink | Flags a moving player whose updates stop for 250 ms+ and then jump the whole distance in one tick, while other players kept moving normally. A server lag spike, or your own lag, freezes everyone at once and is ignored. |
+| **Lagger** | Laggers / client crashers | Your client watches for symptoms right after someone hits you: a packet flood far above your normal rate, your game freezing for 300 ms or more, or knockback faster than any vanilla hit. The symptom is blamed on whoever just hit you. Your own PC stutters sometimes too, so it needs this to line up with their hits more than once. |
 
 Cheats that use "silent" rotations still get caught. The server relays the rotation the cheat sends, so we see exactly what the server sees.
 

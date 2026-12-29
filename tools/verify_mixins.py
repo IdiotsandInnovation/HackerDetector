@@ -46,7 +46,7 @@ def main():
         if names is None:
             problems.append(f"{f.name}: class {cls} not found")
             continue
-        for target in re.findall(r'method = "([\w$]+)"', text) + re.findall(r'@Accessor\("([\w$]+)"\)', text):
+        for target in re.findall(r'method = "([\w$]+)(?:\([^"]*)?"', text) + re.findall(r'@Accessor\("([\w$]+)"\)', text):
             if target not in names:
                 problems.append(f"{f.name}: {cls}.{target} not found")
     for p in problems:

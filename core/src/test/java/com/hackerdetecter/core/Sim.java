@@ -15,6 +15,8 @@ final class Sim {
     long millis = 1_000_000L;
     final Map<Integer, PlayerSnapshot> players = new LinkedHashMap<Integer, PlayerSnapshot>();
     PlayerSnapshot local;
+    /** Packets your client receives per tick (~400/s is a busy server). */
+    int packetsPerTick = 20;
 
     final WorldView world = new WorldView() {
         @Override
@@ -72,6 +74,7 @@ final class Sim {
 
     void tick() {
         engine.beginTick(world);
+        engine.reportPackets(packetsPerTick);
         engine.updateLocal(local);
         for (PlayerSnapshot s : players.values()) engine.update(s);
         engine.endTick();

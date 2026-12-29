@@ -37,6 +37,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.File;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Locale;
 
 /** Minecraft 1.8.9 client glue (Legacy Fabric yarn names). Everything runs on the client thread. */
@@ -50,6 +51,8 @@ public final class LegacyClient {
     private static Engine engine;
     private static File configFile;
     private static ClientWorld lastWorld;
+    /** Packets received on the game connection since the last tick (written by the network thread). */
+    private static final AtomicInteger PACKETS = new AtomicInteger();
 
     private LegacyClient() {}
 
@@ -101,6 +104,7 @@ public final class LegacyClient {
             lastWorld = world;
         }
         engine.beginTick(new LegacyWorldView(world));
+        engine.reportPackets(PACKETS.getAndSet(0));
         engine.updateLocal(snapshot(mc.player));
         for (PlayerEntity p : world.playerEntities) {
             if (p != mc.player && !p.removed) engine.update(snapshot(p));
@@ -200,6 +204,12 @@ public final class LegacyClient {
     public static void onVelocity(int entityId, int vx, int vy, int vz) {
         if (!ready()) return;
         engine.onVelocity(entityId, vx / 8000.0, vy / 8000.0, vz / 8000.0);
+    }
+
+    /** Network thread: a packet arrived on some connection; count it if it's the game connection. */
+    public static void onPacketReceived(net.minecraft.network.ClientConnection connection) {
+        ClientPlayNetworkHandler h = MinecraftClient.getInstance().getNetworkHandler();
+        if (h != null && h.getClientConnection() == connection) PACKETS.incrementAndGet();
     }
 
     /** You attacked an entity: lets the anti-knockback check judge players you hit. */

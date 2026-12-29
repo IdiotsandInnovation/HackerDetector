@@ -367,6 +367,91 @@ class ChecksTest {
         assertFalse(sim.flagged("FakeLag"), sim.alerts.toString());
     }
 
+    // ------------------------------------------------------------------ lagger (their hits lag your client)
+
+    /** Settles past the join grace period, then lets {@code a} hit you {@code hits} times, running {@code after} after each. */
+    private static void hitsOnYou(Sim sim, PlayerSnapshot a, int hits, Runnable after) {
+        sim.ticks(260);
+        for (int i = 0; i < hits; i++) {
+            Sim.aim(a, sim.local);
+            sim.tick();
+            sim.hitExact(a, sim.local);
+            after.run();
+            sim.ticks(80);
+        }
+    }
+
+    private static PlayerSnapshot attackerNextToYou(Sim sim) {
+        return sim.player(1, "Lagger", sim.local.x, 64, sim.local.z + 2.5);
+    }
+
+    @Test
+    void laggerFlagsPacketFloodsRightAfterTheirHits() {
+        final Sim sim = new Sim(false);
+        hitsOnYou(sim, attackerNextToYou(sim), 3, new Runnable() {
+            @Override
+            public void run() {
+                sim.packetsPerTick = 400; // ~8000 packets/s
+                sim.ticks(10);
+                sim.packetsPerTick = 20;
+            }
+        });
+        assertTrue(sim.flagged("Lagger"), sim.alerts.toString());
+    }
+
+    @Test
+    void laggerFlagsFreezesRightAfterTheirHits() {
+        final Sim sim = new Sim(false);
+        hitsOnYou(sim, attackerNextToYou(sim), 4, new Runnable() {
+            @Override
+            public void run() {
+                sim.nanos += 800_000_000L; // your game stops for 0.8s
+                sim.tick();
+            }
+        });
+        assertTrue(sim.flagged("Lagger"), sim.alerts.toString());
+    }
+
+    @Test
+    void laggerFlagsAbsurdKnockback() {
+        final Sim sim = new Sim(false);
+        hitsOnYou(sim, attackerNextToYou(sim), 2, new Runnable() {
+            @Override
+            public void run() {
+                sim.engine.onVelocity(sim.local.entityId, 30, 10, 0);
+                sim.tick();
+            }
+        });
+        assertTrue(sim.flagged("Lagger"), sim.alerts.toString());
+    }
+
+    @Test
+    void laggerIgnoresLagWithoutHits() {
+        Sim sim = new Sim(true);
+        attackerNextToYou(sim);
+        sim.ticks(260);
+        for (int i = 0; i < 5; i++) {
+            sim.packetsPerTick = 400;
+            sim.ticks(10);
+            sim.packetsPerTick = 20;
+            sim.nanos += 800_000_000L;
+            sim.ticks(80);
+        }
+        assertFalse(sim.flagged("Lagger"), sim.alerts.toString());
+    }
+
+    @Test
+    void laggerIgnoresNormalHits() {
+        final Sim sim = new Sim(true);
+        hitsOnYou(sim, attackerNextToYou(sim), 6, new Runnable() {
+            @Override
+            public void run() {
+                sim.engine.onVelocity(sim.local.entityId, 0.4, 0.36, 0); // vanilla knockback
+            }
+        });
+        assertFalse(sim.flagged("Lagger"), sim.alerts.toString());
+    }
+
     // ------------------------------------------------------------------ movement
 
     @Test

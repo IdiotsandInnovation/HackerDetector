@@ -46,6 +46,7 @@ import org.slf4j.LoggerFactory;
 //#endif
 
 import java.io.File;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Locale;
 
 /**
@@ -67,6 +68,8 @@ public final class McClient {
     private static Engine engine;
     private static File configFile;
     private static Level lastLevel;
+    /** Packets received on the game connection since the last tick (written by the network thread). */
+    private static final AtomicInteger PACKETS = new AtomicInteger();
 
     private McClient() {}
 
@@ -118,6 +121,7 @@ public final class McClient {
             lastLevel = level;
         }
         engine.beginTick(new LevelView(level));
+        engine.reportPackets(PACKETS.getAndSet(0));
         engine.updateLocal(snapshot(mc.player));
         for (Player p : level.players()) {
             if (p != mc.player && !isRemoved(p)) engine.update(snapshot(p));
@@ -199,6 +203,12 @@ public final class McClient {
     }
 
     // ------------------------------------------------------------------ packets (called from mixins)
+
+    /** Network thread: a packet arrived on some connection; count it if it's the game connection. */
+    public static void onPacketReceived(net.minecraft.network.Connection connection) {
+        ClientPacketListener l = Minecraft.getInstance().getConnection();
+        if (l != null && l.getConnection() == connection) PACKETS.incrementAndGet();
+    }
 
     /** You attacked an entity (sent to the server just now). */
     public static void onLocalAttack(Entity target) {

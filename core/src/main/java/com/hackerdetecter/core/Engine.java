@@ -5,6 +5,7 @@ import com.hackerdetecter.core.checks.AutoClickerCheck;
 import com.hackerdetecter.core.checks.FakeLagCheck;
 import com.hackerdetecter.core.checks.FlyCheck;
 import com.hackerdetecter.core.checks.KillAuraCheck;
+import com.hackerdetecter.core.checks.LaggerCheck;
 import com.hackerdetecter.core.checks.NoSlowCheck;
 import com.hackerdetecter.core.checks.ReachCheck;
 import com.hackerdetecter.core.checks.ScaffoldCheck;
@@ -55,6 +56,14 @@ public final class Engine {
     /** Someone took damage in this world: it's a PvP world, not a lobby. */
     private boolean combatWorld;
     private long worldStartTick;
+    // --- your own client, for the Lagger check
+    private long lastBeginNanos;
+    private long tickGapMillis = 50;
+    private int packetsThisTick;
+    private TrackedPlayer hitOnYouBy;
+    private long hitOnYouTick = Long.MIN_VALUE / 2;
+    private double localKnockback;
+    private long localKnockbackTick = Long.MIN_VALUE / 2;
     private boolean announced;
     private NanoClock nanoClock = new NanoClock() {
         @Override
@@ -78,6 +87,7 @@ public final class Engine {
         checks.add(new SprintCheck(this));
         checks.add(new ScaffoldCheck(this));
         checks.add(new FakeLagCheck(this));
+        checks.add(new LaggerCheck(this));
     }
 
     public interface NanoClock {
@@ -106,6 +116,28 @@ public final class Engine {
         return p.local ? "you" : p.name;
     }
 
+    /** Packets your client received since the last tick (reported by the platform adapter). */
+    public synchronized void reportPackets(int count) {
+        packetsThisTick += count;
+    }
+
+    public int packetsThisTick() { return packetsThisTick; }
+
+    /** Wall-clock time between the last two client ticks (50 normally; more when your game froze). */
+    public long tickGapMillis() { return tickGapMillis; }
+
+    /** The last remote player who landed a melee hit on you, and the tick of that hit. */
+    public TrackedPlayer hitOnYouBy() { return hitOnYouBy; }
+
+    public long hitOnYouTick() { return hitOnYouTick; }
+
+    /** Speed (blocks/tick) of the last velocity the server applied to you, and when. */
+    public double localKnockback() { return localKnockback; }
+
+    public long localKnockbackTick() { return localKnockbackTick; }
+
+    public long worldStartTick() { return worldStartTick; }
+
     /** False until someone takes damage in this world (lobbies stay false). */
     public boolean combatWorld() { return combatWorld; }
 
@@ -129,6 +161,8 @@ public final class Engine {
         combatWorld = false;
         worldStartTick = tick;
         announced = false;
+        hitOnYouBy = null;
+        hitOnYouTick = Long.MIN_VALUE / 2;
         // violation levels survive world changes on purpose (same server, new dimension)
     }
 
@@ -139,6 +173,10 @@ public final class Engine {
     public synchronized void beginTick(WorldView world) {
         this.world = world;
         tick++;
+        long now = nanos();
+        tickGapMillis = lastBeginNanos == 0 ? 50 : (now - lastBeginNanos) / 1_000_000L;
+        lastBeginNanos = now;
+        packetsThisTick = 0;
         if (!announced && tick - worldStartTick >= 60 && debug()) {
             announced = true;
             sink.info("Watching " + players.size() + " players. Reach/KillAura/Aim/Velocity run on every hit; "
@@ -214,7 +252,7 @@ public final class Engine {
             h.resolved = true;
             TrackedPlayer attacker = attribute(h);
             if (debug()) sink.trace("attribution for " + nameOf(h.victimId) + ": " + (attacker == null ? "dropped (" + h.dropReason + ")" : attacker.name));
-            if (attacker != null) tickAttacks.add(new AttackEvent(attacker, h.victimId, player(h.victimId), h.box, tick, false));
+            if (attacker != null) tickAttacks.add(new AttackEvent(attacker, h.victimId, player(h.victimId), h.box, h.tick, false));
         }
 
         if (!tickAttacks.isEmpty()) {
@@ -249,12 +287,20 @@ public final class Engine {
                     }
                 }
                 for (AttackEvent e : all) {
+                    if (e.victim != null && e.victim.local && !a.local) {
+                        hitOnYouBy = a;
+                        hitOnYouTick = e.tick;
+                    }
                     if (e.victim == null || !checkable(e.victim) || e.victim.lastSeenTick != tick) continue;
                     for (Check c : checks) {
                         if (c.enabled()) c.onPlayerHit(e);
                     }
                 }
             }
+        }
+
+        for (Check c : checks) {
+            if (c.enabled()) c.onClientTick();
         }
     }
 
@@ -332,6 +378,10 @@ public final class Engine {
         if (p != null) {
             p.lastVelocityTick = tick;
             p.lastVelocity = new double[]{vx, vy, vz};
+            if (p.local) {
+                localKnockback = Math.sqrt(vx * vx + vy * vy + vz * vz);
+                localKnockbackTick = tick;
+            }
         }
         for (PendingHurt h : pending) {
             if (h.victimId == id && !h.resolved) h.knockback = new double[]{vx, vz};
