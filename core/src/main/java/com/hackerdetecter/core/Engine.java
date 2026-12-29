@@ -54,6 +54,8 @@ public final class Engine {
     private long localAttackTick = Long.MIN_VALUE / 2;
     /** Someone took damage in this world: it's a PvP world, not a lobby. */
     private boolean combatWorld;
+    private long worldStartTick;
+    private boolean announced;
     private NanoClock nanoClock = new NanoClock() {
         @Override
         public long nanos() {
@@ -94,6 +96,16 @@ public final class Engine {
     public List<Check> checks() { return Collections.unmodifiableList(checks); }
     public long nanos() { return nanoClock.nanos(); }
 
+    private boolean debug() {
+        return config.getBool("alerts.debug");
+    }
+
+    private String nameOf(int id) {
+        TrackedPlayer p = player(id);
+        if (p == null) return "entity #" + id;
+        return p.local ? "you" : p.name;
+    }
+
     /** False until someone takes damage in this world (lobbies stay false). */
     public boolean combatWorld() { return combatWorld; }
 
@@ -115,6 +127,8 @@ public final class Engine {
         local = null;
         localAttackTarget = -1;
         combatWorld = false;
+        worldStartTick = tick;
+        announced = false;
         // violation levels survive world changes on purpose (same server, new dimension)
     }
 
@@ -125,6 +139,11 @@ public final class Engine {
     public synchronized void beginTick(WorldView world) {
         this.world = world;
         tick++;
+        if (!announced && tick - worldStartTick >= 60 && debug()) {
+            announced = true;
+            sink.info("Watching " + players.size() + " players. Reach/KillAura/Aim/Velocity run on every hit; "
+                    + (combatWorld ? "movement checks are on." : "movement checks start when someone takes damage (lobbies stay quiet)."));
+        }
     }
 
     public synchronized void updateLocal(PlayerSnapshot s) {
@@ -194,6 +213,7 @@ public final class Engine {
             if (tick - h.tick < RESOLVE_AFTER_TICKS) continue;
             h.resolved = true;
             TrackedPlayer attacker = attribute(h);
+            if (debug()) sink.trace("attribution for " + nameOf(h.victimId) + ": " + (attacker == null ? "dropped (" + h.dropReason + ")" : attacker.name));
             if (attacker != null) tickAttacks.add(new AttackEvent(attacker, h.victimId, player(h.victimId), h.box, tick, false));
         }
 
@@ -217,6 +237,12 @@ public final class Engine {
                 TrackedPlayer a = en.getKey();
                 a.lastAttackTick = tick;
                 a.lastVictimId = primary.victimId;
+                if (debug() && config.getBool("debug.showHits")) {
+                    for (AttackEvent e : all) {
+                        sink.info(String.format(java.util.Locale.ROOT, "%s hit %s: %.2f blocks, %.1f\u00b0 off crosshair%s",
+                                a.local ? "You" : a.name, nameOf(e.victimId), e.reach(), e.angleOff(), e.exact ? "" : " (attacker inferred)"));
+                    }
+                }
                 if (checkable(a)) {
                     for (Check c : checks) {
                         if (c.enabled()) c.onAttack(primary, all);
@@ -273,7 +299,14 @@ public final class Engine {
         TrackedPlayer victim = player(victimId);
         if (victim != null) {
             victim.lastHurtTick = tick;
+            if (!combatWorld && debug() && config.getBool("movement.onlyInCombatWorlds")) {
+                sink.info("Someone took damage: movement checks (Speed/Fly/NoSlow/Sprint/FakeLag) are now on.");
+            }
             combatWorld = true;
+        }
+        if (debug()) {
+            sink.trace("hurt: " + (victim != null ? victim.name : "entity #" + victimId) + " attacker="
+                    + (attackerId >= 0 ? nameOf(attackerId) : attackerId == NOT_MELEE ? "not-melee" : "unknown"));
         }
         if (attackerId == NOT_MELEE) return;
         if (attackerId >= 0) {
@@ -332,7 +365,10 @@ public final class Engine {
             if (h.box.distanceTo(s.x, s.eyeY(), s.z) > 8) continue;
             candidates.add(c);
         }
-        if (candidates.isEmpty()) return null;
+        if (candidates.isEmpty()) {
+            h.dropReason = "nobody swung within 150ms";
+            return null;
+        }
         if (h.knockback != null) {
             TrackedPlayer byKb = attributeByKnockback(h, candidates);
             if (byKb != null) return byKb;
@@ -354,7 +390,9 @@ public final class Engine {
                 second = a;
             }
         }
-        return bestAngle <= 45 && second - bestAngle >= 20 ? best : null;
+        if (bestAngle <= 45 && second - bestAngle >= 20) return best;
+        h.dropReason = candidates.size() + " players swung, none clearly aiming at the victim";
+        return null;
     }
 
     /** Melee knockback pushes the victim directly away from the attacker. */
@@ -419,6 +457,7 @@ public final class Engine {
         /** Horizontal knockback (vx, vz) if a velocity packet for the victim arrived; usually null in PvP. */
         double[] knockback;
         boolean resolved;
+        String dropReason = "";
 
         PendingHurt(int victimId, Box box, long tick, long nanos) {
             this.victimId = victimId;

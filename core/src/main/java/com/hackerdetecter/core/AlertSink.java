@@ -10,4 +10,12 @@ public interface AlertSink {
      * @param belowThreshold true for a debug-mode flag that would not have alerted normally
      */
     void alert(String playerName, String checkName, String detail, double vl, boolean belowThreshold);
+
+    /** Debug-mode status line for the player (chat). */
+    default void info(String message) {
+    }
+
+    /** Debug-mode detail for the log file only (why a hit was ignored, ...). */
+    default void trace(String message) {
+    }
 }

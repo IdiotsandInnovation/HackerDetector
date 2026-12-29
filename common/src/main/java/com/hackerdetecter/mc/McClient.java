@@ -78,6 +78,17 @@ public final class McClient {
             public void alert(String player, String check, String detail, double vl, boolean belowThreshold) {
                 McClient.alert(player, check, detail, vl, belowThreshold);
             }
+
+            @Override
+            public void info(String message) {
+                LOG.info("[info] " + message);
+                chat("\u00a78[\u00a77HD\u00b7\u00a78] \u00a77" + message);
+            }
+
+            @Override
+            public void trace(String message) {
+                LOG.info("[trace] " + message);
+            }
         });
         config.load(configFile); // after Engine so every check's keys are written
         LOG.info("HackerDetecter loaded with " + engine.checks().size() + " checks");
@@ -293,6 +304,10 @@ public final class McClient {
         LOG.info((belowThreshold ? "[flag] " : "[alert] ") + player + " failed " + check + " (" + detail + ") VL " + vl);
         String text = (belowThreshold ? "\u00a78[\u00a77HD?\u00a78] \u00a77" : "\u00a78[\u00a7cHD\u00a78] \u00a7f") + player + " \u00a77failed \u00a7c" + check
                 + " \u00a77(" + detail + ")" + String.format(Locale.ROOT, " \u00a78VL %.1f", vl);
+        chat(text);
+    }
+
+    static void chat(String text) {
         Minecraft mc = Minecraft.getInstance();
         //#if MC >= 26.2
         mc.gui.hud.getChat().addClientSystemMessage(Component.literal(text));
