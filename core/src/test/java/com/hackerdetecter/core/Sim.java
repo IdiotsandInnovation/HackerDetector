@@ -45,7 +45,6 @@ final class Sim {
             }
         });
         config.set("alerts.debug", String.valueOf(debug));
-        config.set("movement.onlyInCombatWorlds", "false"); // most tests check movement directly
         local = player(0, "Me", 1000, 64, 1000);
         players.remove(0);
     }

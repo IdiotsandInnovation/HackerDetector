@@ -142,7 +142,7 @@ public final class Engine {
         if (!announced && tick - worldStartTick >= 60 && debug()) {
             announced = true;
             sink.info("Watching " + players.size() + " players. Reach/KillAura/Aim/Velocity run on every hit; "
-                    + (combatWorld ? "movement checks are on." : "movement checks start when someone takes damage (lobbies stay quiet)."));
+                    + (combatWorld || !config.getBool("movement.onlyInCombatWorlds") ? "movement checks are on." : "movement checks start when someone takes damage (lobbies stay quiet)."));
         }
     }
 

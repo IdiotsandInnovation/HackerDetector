@@ -66,6 +66,7 @@ Every listed Minecraft version is compiled on its own against that exact version
 Each check also has its own tuning values, and all of them are commented in the file. Other useful keys:
 
 - `ignore.players=Friend1,Friend2`: never check these players (for example friends with `/fly`)
+- `movement.onlyInCombatWorlds=true`: hold movement checks (Speed/Fly/NoSlow/Sprint/FakeLag) until someone takes damage in the world. Off by default; turn it on to keep lobbies where flying is allowed quiet.
 - `alerts.debug=true`: alert on every single flag (noisy, useful for tuning)
 
 ## Limitations

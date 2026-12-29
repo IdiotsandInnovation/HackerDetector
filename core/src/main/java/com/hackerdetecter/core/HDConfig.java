@@ -29,7 +29,7 @@ public final class HDConfig {
         define("alerts.debug", "false", "Show every single flag in chat, even below the alert threshold (shown as [HD?]). Noisy; for tuning.");
         define("ignore.players", "", "Comma separated player names that are never checked (e.g. friends with /fly).");
         define("debug.showHits", "true", "With alerts.debug on, also show every melee hit the mod detects (attacker, distance, angle), even legit ones.");
-        define("movement.onlyInCombatWorlds", "true", "Run Speed/Fly/NoSlow/Sprint/FakeLag only once someone has taken damage in the current world. Keeps lobbies (where flying and speed are allowed) quiet.");
+        define("movement.onlyInCombatWorlds", "false", "true = run Speed/Fly/NoSlow/Sprint/FakeLag only once someone has taken damage in the current world (keeps lobbies, where flying is allowed, quiet). false = flag from the moment you join.");
     }
 
     /** Registers a key with a default. Safe to call multiple times. */
