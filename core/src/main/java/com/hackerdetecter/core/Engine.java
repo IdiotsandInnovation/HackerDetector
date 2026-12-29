@@ -146,6 +146,11 @@ public final class Engine {
         return players.get(id);
     }
 
+    /** You (never checked, but others can aim at / hit you). */
+    public TrackedPlayer localPlayer() {
+        return local;
+    }
+
     public Collection<TrackedPlayer> players() {
         return Collections.unmodifiableCollection(players.values());
     }

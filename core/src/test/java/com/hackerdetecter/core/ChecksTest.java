@@ -174,54 +174,97 @@ class ChecksTest {
         assertFalse(sim.flagged("AutoClicker"), sim.alerts.toString());
     }
 
-    private static void strafeFight(Sim sim, double jitterDeg) {
-        PlayerSnapshot a = sim.player(1, "Aimer", 0.5, 64, 0.5);
-        PlayerSnapshot v = sim.player(2, "Target", 0.5, 64, 3.5);
+    /** A target circling at {@code radius}; {@code lockedTicks} of every 40 ticks the watcher's sight is on it. */
+    private static void watch(Sim sim, double radius, int lockedTicks, int totalTicks) {
+        PlayerSnapshot a = sim.player(1, "Watcher", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "Target", 0.5, 64, 0.5 + radius);
+        a.yaw = 180; // facing away during setup
         sim.ticks(15);
-        Random r = new Random(3);
-        for (int t = 0; t < 200; t++) {
-            double ang = t * 0.12;
-            v.x = 0.5 + Math.sin(ang) * 3.0;
-            v.z = 0.5 + Math.cos(ang) * 3.0;
+        for (int t = 0; t < totalTicks; t++) {
+            double ang = t * 0.02;
+            v.x = 0.5 + Math.sin(ang) * radius;
+            v.z = 0.5 + Math.cos(ang) * radius;
             Sim.aim(a, v);
-            a.yaw += (float) ((r.nextDouble() * 2 - 1) * jitterDeg);
-            // relay quantization: yaw is sent as a byte (256 steps)
-            a.yaw = Math.round(a.yaw * 256f / 360f) * 360f / 256f;
+            if (t % 40 >= lockedTicks) a.yaw += 60; // looking elsewhere
             sim.tick();
-            if (t % 10 == 0) sim.hitExact(a, v);
         }
     }
 
     @Test
-    void aimFlagsLockedTracking() {
-        Sim sim = new Sim(false);
-        strafeFight(sim, 0.0);
+    void aimFlagsSightLockedOnAPlayerForOver2Seconds() {
+        Sim sim = new Sim(true);
+        watch(sim, 12, 40, 200); // never looks away, target 12 blocks out
         assertTrue(sim.flagged("Aim"), sim.alerts.toString());
     }
 
     @Test
-    void aimIgnoresHumanTracking() {
+    void aimIgnoresLooksShorterThan2Seconds() {
         Sim sim = new Sim(true);
-        strafeFight(sim, 8.0);
+        watch(sim, 12, 30, 400); // 1.5s on target, then looks away
         assertFalse(sim.flagged("Aim"), sim.alerts.toString());
     }
 
     @Test
-    void aimFlagsSnaps() {
-        Sim sim = new Sim(false);
-        PlayerSnapshot a = sim.player(1, "Snapper", 0.5, 64, 0.5);
+    void aimIgnoresPlayersBeyond20Blocks() {
+        Sim sim = new Sim(true);
+        watch(sim, 25, 40, 200);
+        assertFalse(sim.flagged("Aim"), sim.alerts.toString());
+    }
+
+    @Test
+    void aimIgnoresSightThroughWalls() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot a = sim.player(1, "Watcher", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "Target", 0.5, 64, 10.5);
+        for (int y = 64; y <= 67; y++) for (int x = -3; x <= 3; x++) sim.set(x, y, 5, BlockKind.SOLID);
+        Sim.aim(a, v);
+        sim.ticks(200);
+        assertFalse(sim.flagged("Aim"), sim.alerts.toString());
+    }
+
+    /** {@code onTarget} of every 10 attack swings have the crosshair on the target; sight never stays locked. */
+    private static void swingAt(Sim sim, int onTarget, int swings) {
+        PlayerSnapshot a = sim.player(1, "Fighter", 0.5, 64, 0.5);
         PlayerSnapshot v = sim.player(2, "Target", 0.5, 64, 3.0);
         sim.ticks(15);
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < swings; i++) {
             Sim.aim(a, v);
-            a.yaw += 150;
-            sim.ticks(5);
-            Sim.aim(a, v);
+            if (i % 10 >= onTarget) a.yaw += 40;
             sim.tick();
-            sim.hitExact(a, v);
-            sim.ticks(5);
+            sim.tick();
+            sim.engine.onSwing(1);
+            a.yaw += 90; // look away between swings so the 2-second sight rule can't fire
+            sim.tick();
+            sim.tick();
         }
+    }
+
+    @Test
+    void aimFlagsOver85PercentMeleeAccuracy() {
+        Sim sim = new Sim(true);
+        swingAt(sim, 10, 60);
         assertTrue(sim.flagged("Aim"), sim.alerts.toString());
+    }
+
+    @Test
+    void aimIgnoresHumanMeleeAccuracy() {
+        Sim sim = new Sim(true);
+        swingAt(sim, 7, 60); // 70%
+        assertFalse(sim.flagged("Aim"), sim.alerts.toString());
+    }
+
+    @Test
+    void aimIgnoresSwingsWithNobodyNearby() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot a = sim.player(1, "Bridger", 0.5, 64, 0.5);
+        sim.player(2, "FarAway", 0.5, 64, 15.0);
+        sim.ticks(15);
+        for (int i = 0; i < 100; i++) {
+            a.pitch = 80;
+            sim.tick();
+            sim.engine.onSwing(1);
+        }
+        assertFalse(sim.flagged("Aim"), sim.alerts.toString());
     }
 
     @Test

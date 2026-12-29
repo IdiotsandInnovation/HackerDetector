@@ -1,105 +1,135 @@
 package com.hackerdetecter.core.checks;
 
-import com.hackerdetecter.core.AttackEvent;
+import com.hackerdetecter.core.BlockKind;
+import com.hackerdetecter.core.Box;
 import com.hackerdetecter.core.Check;
 import com.hackerdetecter.core.Engine;
-import com.hackerdetecter.core.MathUtil;
 import com.hackerdetecter.core.PlayerSnapshot;
 import com.hackerdetecter.core.TrackedPlayer;
+import com.hackerdetecter.core.WorldView;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Aim assist / aimbot heuristics, using the rotations the server relays (which include "silent" cheat rotations).
+ * Aim assist / aimbot, using the rotations the server relays (which include "silent" cheat rotations).
  * <ul>
- *   <li><b>Tracking</b>: while fighting a moving target, a human's crosshair wobbles around the hitbox;
- *       aim assist keeps the yaw locked on the target's centre tick after tick.</li>
- *   <li><b>Snap</b>: a huge single-tick rotation that lands almost exactly on the target's centre, right before a hit.</li>
+ *   <li><b>Locked sight</b>: their line of sight stays on another player (within {@code aim.sightRange} blocks,
+ *       not through walls) for more than {@code aim.sightSeconds} seconds in a row.</li>
+ *   <li><b>Melee accuracy</b>: of their attack swings (a swing with a player within {@code aim.meleeRange}),
+ *       more than {@code aim.accuracy} had the crosshair on a player.</li>
  * </ul>
  */
 public final class AimCheck extends Check {
     public AimCheck(Engine engine) {
-        super(engine, "Aim", 4.0, 0.08);
-        setting("samples", 20, "Tracking samples (ticks of active aiming at a moving target) per evaluation.");
-        setting("precision", 1.6, "Yaw error to the target centre (degrees) that counts as 'locked on'. Packets quantize yaw to 1.4 degrees.");
-        setting("lockedRatio", 0.9, "Fraction of samples that must be locked on to flag.");
-        setting("snapDegrees", 75, "Single tick yaw change that counts as a snap.");
-        setting("snapPrecision", 3.0, "Max yaw error to the target centre right after a snap.");
+        super(engine, "Aim", 2.0, 0.05);
+        setting("sightRange", 20, "Line of sight length (blocks) used for the locked-sight rule.");
+        setting("sightSeconds", 2, "Flag when the line of sight stays on a player for longer than this.");
+        setting("accuracy", 0.85, "Flag when more than this fraction of attack swings had the crosshair on a player.");
+        setting("accuracySamples", 30, "Attack swings per accuracy evaluation.");
+        setting("meleeRange", 4, "A swing is an attack attempt if a player is within this many blocks; accurate if the crosshair is on one within it.");
     }
 
     private static final class State {
-        long victimId = -1;
-        int samples;
-        int locked;
-        double errSum;
+        int sightTicks;
+        String sightTarget = "";
+        int attempts;
+        int accurate;
     }
 
-    @Override
-    public void onTick(TrackedPlayer p) {
-        State st = p.data(this, new TrackedPlayer.Factory<State>() {
+    private State state(TrackedPlayer p) {
+        return p.data(this, new TrackedPlayer.Factory<State>() {
             @Override
             public State create() {
                 return new State();
             }
         });
-        if (engine.tick() - p.lastAttackTick > 40) {
-            reset(st);
-            return;
-        }
-        if (st.victimId != p.lastVictimId) {
-            reset(st);
-            st.victimId = p.lastVictimId;
-        }
-        TrackedPlayer v = engine.player(p.lastVictimId);
-        if (v == null || v.size() < 2 || p.size() < 2) return;
-        PlayerSnapshot s0 = p.snap(0), s1 = p.snap(1), v0 = v.snap(0), v1 = v.snap(1);
-        double dist = MathUtil.hypot(v0.x - s0.x, v0.z - s0.z);
-        if (dist < 1.2 || dist > 6) return; // too close: tiny moves swing the angle wildly
-        double req0 = MathUtil.yawTo(s0.x, s0.z, v0.x, v0.z);
-        double req1 = MathUtil.yawTo(s1.x, s1.z, v1.x, v1.z);
-        double targetMove = Math.abs(MathUtil.wrap(req0 - req1));
-        double rotation = Math.abs(MathUtil.wrap(s0.yaw - s1.yaw));
-        if (targetMove < 1.5 || rotation < 1.0) return; // only judge active tracking of a moving target
-        double err = Math.abs(MathUtil.wrap(s0.yaw - req0));
-        st.samples++;
-        st.errSum += err;
-        if (err <= cfg().getDouble("aim.precision")) st.locked++;
-        int need = cfg().getInt("aim.samples");
-        if (st.samples >= need) {
-            double ratio = st.locked / (double) st.samples;
-            if (ratio >= cfg().getDouble("aim.lockedRatio")) {
-                flag(p, 1, String.format(Locale.ROOT, "tracking locked %.0f%%, avg error %.2f\u00b0", ratio * 100, st.errSum / st.samples));
-            }
-            reset(st);
-            st.victimId = p.lastVictimId;
-        }
-    }
-
-    private static void reset(State st) {
-        st.victimId = -1;
-        st.samples = 0;
-        st.locked = 0;
-        st.errSum = 0;
     }
 
     @Override
-    public void onAttack(AttackEvent e, List<AttackEvent> all) {
-        TrackedPlayer a = e.attacker;
-        double snapDeg = cfg().getDouble("aim.snapDegrees");
-        double precision = cfg().getDouble("aim.snapPrecision");
-        double cx = e.victimBox.centerX(), cz = e.victimBox.centerZ();
-        for (int k = 0; k <= 2; k++) {
-            PlayerSnapshot after = a.snap(k), before = a.snap(k + 1);
-            if (after == null || before == null) return;
-            double rot = Math.abs(MathUtil.wrap(after.yaw - before.yaw));
-            if (rot < snapDeg) continue;
-            if (MathUtil.hypot(cx - after.x, cz - after.z) < 1.2) return;
-            double err = Math.abs(MathUtil.wrap(after.yaw - MathUtil.yawTo(after.x, after.z, cx, cz)));
-            if (err <= precision) {
-                flag(a, 1.5, String.format(Locale.ROOT, "snapped %.0f\u00b0 onto target (%.1f\u00b0 off centre)", rot, err));
-            }
+    public void onTick(TrackedPlayer p) {
+        State st = state(p);
+        PlayerSnapshot s = p.current();
+        TrackedPlayer target = s.gameMode == PlayerSnapshot.SPECTATOR ? null : playerInSight(p, s, cfg().getDouble("aim.sightRange"));
+        if (target == null) {
+            st.sightTicks = 0;
             return;
         }
+        st.sightTicks++;
+        st.sightTarget = target.local ? "you" : target.name;
+        int limit = (int) Math.round(cfg().getDouble("aim.sightSeconds") * 20);
+        if (st.sightTicks > limit) {
+            flag(p, 1, String.format(Locale.ROOT, "line of sight locked on %s for %.1fs", st.sightTarget, st.sightTicks / 20.0));
+            st.sightTicks = 0; // flag again after another full period
+        }
+    }
+
+    @Override
+    public void onSwing(TrackedPlayer p, long nanos) {
+        PlayerSnapshot s = p.current();
+        if (s == null) return;
+        double range = cfg().getDouble("aim.meleeRange");
+        if (!anyPlayerWithin(p, s, range)) return; // bridging/mining swings aren't attack attempts
+        State st = state(p);
+        st.attempts++;
+        // the swing packet can be a tick ahead of the relayed rotation: accept either of the last two
+        PlayerSnapshot prev = p.snap(1);
+        if (playerInSight(p, s, range) != null || (prev != null && playerInSight(p, prev, range) != null)) st.accurate++;
+        if (st.attempts >= cfg().getInt("aim.accuracySamples")) {
+            double ratio = st.accurate / (double) st.attempts;
+            if (ratio > cfg().getDouble("aim.accuracy")) {
+                flag(p, 1, String.format(Locale.ROOT, "%.0f%% melee accuracy (%d/%d swings on a player)", ratio * 100, st.accurate, st.attempts));
+            }
+            st.attempts = 0;
+            st.accurate = 0;
+        }
+    }
+
+    private List<TrackedPlayer> others(TrackedPlayer p) {
+        List<TrackedPlayer> out = new ArrayList<TrackedPlayer>(engine.players());
+        TrackedPlayer local = engine.localPlayer();
+        if (local != null) out.add(local);
+        out.remove(p);
+        return out;
+    }
+
+    private boolean anyPlayerWithin(TrackedPlayer p, PlayerSnapshot s, double range) {
+        for (TrackedPlayer o : others(p)) {
+            PlayerSnapshot t = o.current();
+            if (t != null && t.box().distanceTo(s.x, s.eyeY(), s.z) <= range) return true;
+        }
+        return false;
+    }
+
+    /** The nearest player whose hitbox {@code s}'s line of sight hits within {@code range}, not through walls. */
+    private TrackedPlayer playerInSight(TrackedPlayer p, PlayerSnapshot s, double range) {
+        double[] look = s.look();
+        double ex = s.x, ey = s.eyeY(), ez = s.z;
+        TrackedPlayer best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (TrackedPlayer o : others(p)) {
+            PlayerSnapshot t = o.current();
+            if (t == null) continue;
+            Box box = t.box();
+            double dist = box.distanceTo(ex, ey, ez);
+            if (dist > range || dist >= bestDist) continue;
+            if (!box.rayHits(ex, ey, ez, look[0], look[1], look[2], range)) continue;
+            if (blocked(engine.world(), ex, ey, ez, look, dist)) continue;
+            best = o;
+            bestDist = dist;
+        }
+        return best;
+    }
+
+    /** True if a solid block sits on the ray before it reaches {@code dist}. */
+    private static boolean blocked(WorldView w, double ex, double ey, double ez, double[] look, double dist) {
+        if (w == null) return false;
+        for (double d = 0.25; d < dist; d += 0.25) {
+            int x = (int) Math.floor(ex + look[0] * d), y = (int) Math.floor(ey + look[1] * d), z = (int) Math.floor(ez + look[2] * d);
+            BlockKind k = w.blockAt(x, y, z);
+            if (k != null && k.isSupport()) return true;
+        }
+        return false;
     }
 }
