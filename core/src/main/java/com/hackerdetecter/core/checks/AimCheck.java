@@ -4,6 +4,7 @@ import com.hackerdetecter.core.BlockKind;
 import com.hackerdetecter.core.Box;
 import com.hackerdetecter.core.Check;
 import com.hackerdetecter.core.Engine;
+import com.hackerdetecter.core.MathUtil;
 import com.hackerdetecter.core.PlayerSnapshot;
 import com.hackerdetecter.core.TrackedPlayer;
 import com.hackerdetecter.core.WorldView;
@@ -16,7 +17,8 @@ import java.util.Locale;
  * Aim assist / aimbot, using the rotations the server relays (which include "silent" cheat rotations).
  * <ul>
  *   <li><b>Locked sight</b>: their line of sight stays on another player (within {@code aim.sightRange} blocks,
- *       not through walls) for more than {@code aim.sightSeconds} seconds in a row.</li>
+ *       not through walls) for more than {@code aim.sightSeconds} seconds in a row, while their view turned more than
+ *       {@code aim.sightRotation} degrees in total (tracking a moving target, not just staring at a still one).</li>
  *   <li><b>Melee accuracy</b>: of their attack swings (a swing with a player within {@code aim.meleeRange}),
  *       more than {@code aim.accuracy} had the crosshair on a player.</li>
  * </ul>
@@ -25,7 +27,8 @@ public final class AimCheck extends Check {
     public AimCheck(Engine engine) {
         super(engine, "Aim", 2.0, 0.05);
         setting("sightRange", 20, "Line of sight length (blocks) used for the locked-sight rule.");
-        setting("sightSeconds", 2, "Flag when the line of sight stays on a player for longer than this.");
+        setting("sightSeconds", 2, "Flag when the line of sight stays on a player for longer than this...");
+        setting("sightRotation", 10, "...and their view turned more than this many degrees in total during the lock.");
         setting("accuracy", 0.85, "Flag when more than this fraction of attack swings had the crosshair on a player.");
         setting("accuracySamples", 30, "Attack swings per accuracy evaluation.");
         setting("meleeRange", 4, "A swing is an attack attempt if a player is within this many blocks; accurate if the crosshair is on one within it.");
@@ -33,6 +36,7 @@ public final class AimCheck extends Check {
 
     private static final class State {
         int sightTicks;
+        double sightRotation;
         String sightTarget = "";
         int attempts;
         int accurate;
@@ -54,14 +58,19 @@ public final class AimCheck extends Check {
         TrackedPlayer target = s.gameMode == PlayerSnapshot.SPECTATOR ? null : playerInSight(p, s, cfg().getDouble("aim.sightRange"));
         if (target == null) {
             st.sightTicks = 0;
+            st.sightRotation = 0;
             return;
         }
+        PlayerSnapshot prev = p.snap(1);
+        if (st.sightTicks > 0 && prev != null) st.sightRotation += MathUtil.angle(prev.look(), s.look());
         st.sightTicks++;
         st.sightTarget = target.local ? "you" : target.name;
         int limit = (int) Math.round(cfg().getDouble("aim.sightSeconds") * 20);
-        if (st.sightTicks > limit) {
-            flag(p, 1, String.format(Locale.ROOT, "line of sight locked on %s for %.1fs", st.sightTarget, st.sightTicks / 20.0));
+        if (st.sightTicks > limit && st.sightRotation > cfg().getDouble("aim.sightRotation")) {
+            flag(p, 1, String.format(Locale.ROOT, "line of sight locked on %s for %.1fs while turning %.0f\u00b0",
+                    st.sightTarget, st.sightTicks / 20.0, st.sightRotation));
             st.sightTicks = 0; // flag again after another full period
+            st.sightRotation = 0;
         }
     }
 

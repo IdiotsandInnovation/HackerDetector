@@ -198,6 +198,16 @@ class ChecksTest {
     }
 
     @Test
+    void aimIgnoresStaringAtAStillPlayer() {
+        Sim sim = new Sim(true);
+        PlayerSnapshot a = sim.player(1, "Watcher", 0.5, 64, 0.5);
+        PlayerSnapshot v = sim.player(2, "Target", 0.5, 64, 8.5);
+        Sim.aim(a, v); // locked on for 10s, but the view never turns
+        sim.ticks(200);
+        assertFalse(sim.flagged("Aim"), sim.alerts.toString());
+    }
+
+    @Test
     void aimIgnoresLooksShorterThan2Seconds() {
         Sim sim = new Sim(true);
         watch(sim, 12, 30, 400); // 1.5s on target, then looks away
