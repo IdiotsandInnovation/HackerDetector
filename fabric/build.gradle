@@ -1,0 +1,32 @@
+// One build per Minecraft version:  ../gradlew -p fabric build -Pmc=1.20.1
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}" apply false
+    id 'net.fabricmc.fabric-loom-remap' version "${loom_version}" apply false
+}
+
+apply from: '../gradle/preprocess.gradle'
+ext.mcVersion = project.mc.toString()
+ext.MC = mcInt(mcVersion)
+ext.loaderVars = [FABRIC: true, NEOFORGE: false, LEGACY: false]
+// 26.1+ ships unobfuscated; older versions are compiled against Mojang mappings and remapped to intermediary.
+boolean unobfuscated = MC >= 260000
+apply plugin: unobfuscated ? 'net.fabricmc.fabric-loom' : 'net.fabricmc.fabric-loom-remap'
+apply from: '../gradle/mod-common.gradle'
+
+base { archivesName = 'hackerdetecter-fabric' }
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mcVersion}"
+    if (unobfuscated) {
+        implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    } else {
+        mappings loom.officialMojangMappings()
+        modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    }
+}
+
+processResources {
+    def props = [version: project.version, mc_range: "=${mcVersion}".toString(), java: hdJava]
+    inputs.properties props
+    filesMatching('fabric.mod.json') { expand props }
+}
