@@ -1,0 +1,41 @@
+// One build per Minecraft version:  ../gradlew -p neoforge build -Pmc=1.21.1
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version "${moddev_version}"
+}
+
+apply from: '../gradle/preprocess.gradle'
+ext.mcVersion = project.mc.toString()
+ext.MC = mcInt(mcVersion)
+ext.loaderVars = [FABRIC: false, NEOFORGE: true, LEGACY: false]
+apply from: '../gradle/mod-common.gradle'
+
+def neoVersions = new Properties()
+file('versions.properties').withInputStream { neoVersions.load(it) }
+def neoVersion = neoVersions.getProperty(mcVersion)
+if (neoVersion == null) throw new GradleException("No NeoForge version known for Minecraft ${mcVersion}; add it to versions.properties")
+
+base { archivesName = 'hackerdetecter-neoforge' }
+
+neoForge {
+    version = neoVersion
+    runs {
+        client { client() }
+    }
+    mods {
+        hackerdetecter { sourceSet sourceSets.main }
+    }
+}
+
+// 1.20.5 renamed META-INF/mods.toml to META-INF/neoforge.mods.toml
+def tomlName = MC >= mcInt('1.20.5') ? 'neoforge.mods.toml' : 'mods.toml'
+def generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
+    def props = [mod_version: project.version, mc_range: "[${mcVersion}]".toString()]
+    inputs.properties props
+    expand props
+    from 'src/main/templates'
+    into layout.buildDirectory.dir('generated/modMetadata')
+    rename 'mods.toml', "META-INF/${tomlName}"
+}
+sourceSets.main.resources.srcDir generateModMetadata
+neoForge.ideSyncTask generateModMetadata

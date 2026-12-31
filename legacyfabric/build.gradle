@@ -1,0 +1,41 @@
+// One build per Minecraft version:  ../gradlew -p legacyfabric build -Pmc=1.12.2
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+    id 'legacy-looming' version "${loom_version}" // must match fabric-loom's version
+}
+
+apply from: '../gradle/preprocess.gradle'
+def mcVersion = project.mc.toString()
+int MC = mcInt(mcVersion)
+
+base { archivesName = 'hackerdetecter-legacyfabric' }
+version = "${project.mod_version}+${mcVersion}"
+group = 'com.hackerdetecter'
+layout.buildDirectory = file("build/${mcVersion}")
+
+def ppDir = layout.buildDirectory.dir('pp/java').get().asFile
+def pp = registerPreprocess('preprocessJava', ['../core/src/main/java', 'src/main/java'], ppDir,
+        [MC: MC, FABRIC: true, NEOFORGE: false, LEGACY: true])
+sourceSets.main.java.srcDirs = [ppDir]
+tasks.named('compileJava') { dependsOn pp }
+registerMixinConfig(pp, ppDir, 'com.hackerdetecter.legacy.mixin', 8)
+
+dependencies {
+    minecraft "com.mojang:minecraft:${mcVersion}"
+    mappings(legacy.yarn(mcVersion, project.yarn_build))
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+}
+
+processResources {
+    def props = [version: project.version, mc_range: "${mcVersion}".toString()]
+    inputs.properties props
+    filesMatching('fabric.mod.json') { expand props }
+}
+
+java { toolchain.languageVersion = JavaLanguageVersion.of(25) }
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 8
+    options.compilerArgs << '-Xlint:-options'
+}

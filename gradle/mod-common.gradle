@@ -1,0 +1,25 @@
+// Shared setup for the Mojang-named builds (fabric/ and neoforge/). Expects `MC`, `mcVersion` and `loaderVars` set.
+
+apply from: rootDir.toPath().resolve('../gradle/preprocess.gradle').toFile()
+
+ext.hdJava = javaFor(MC)
+version = "${project.mod_version}+${mcVersion}"
+group = 'com.hackerdetecter'
+layout.buildDirectory = file("build/${mcVersion}")
+
+def ppDir = layout.buildDirectory.dir('pp/java').get().asFile
+def pp = registerPreprocess('preprocessJava',
+        ['../core/src/main/java', '../common/src/main/java', 'src/main/java'],
+        ppDir, [MC: MC] + loaderVars)
+sourceSets.main.java.srcDirs = [ppDir]
+tasks.named('compileJava') { dependsOn pp }
+
+registerMixinConfig(pp, ppDir, 'com.hackerdetecter.mc.mixin', hdJava)
+
+java { toolchain.languageVersion = JavaLanguageVersion.of(25) }
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = hdJava
+    options.compilerArgs << '-Xlint:-options'
+}

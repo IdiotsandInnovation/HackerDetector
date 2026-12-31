@@ -1,0 +1,129 @@
+// Tiny source preprocessor shared by every platform build.
+//
+//   //#if MC >= 1.19.4 && FABRIC
+//   ...
+//   //#elif MC >= 1.17
+//   ...
+//   //#else
+//   ...
+//   //#endif
+//
+// Variables: MC (the target version as an int, e.g. 1.19.4 -> 11904, 26.3 -> 260300), FABRIC, NEOFORGE, LEGACY.
+// Version literals in conditions are converted automatically. Inactive lines become blank lines so
+// compiler errors keep their original line numbers. Lines of alternate-version code are kept
+// commented out as `//$$ code` and get uncommented when their block is active.
+
+def mcIntF = { String v ->
+    def p = v.tokenize('.').collect { it.toInteger() }
+    while (p.size() < 3) p << 0
+    p[0] * 10000 + p[1] * 100 + p[2]
+}
+
+ext.mcInt = mcIntF
+
+def ppEvalF = { String expr, Map vars ->
+    def converted = expr.replaceAll(/\b(\d+)\.(\d+)(?:\.(\d+))?\b/) { all, a, b, c ->
+        String.valueOf(mcIntF("${a}.${b}" + (c ? ".${c}" : '')))
+    }
+    new GroovyShell(new Binding(vars)).evaluate(converted) as boolean
+}
+
+ext.ppEval = ppEvalF
+
+def ppTextF = { String text, Map vars, String fileName ->
+    def out = new StringBuilder()
+    def stack = [] // each: [parentActive, taken, active]
+    boolean active = true
+    text.eachLine { String line ->
+        def t = line.trim()
+        if (t.startsWith('//#if ')) {
+            boolean c = active && ppEvalF(t.substring(6), vars)
+            stack.add([active, c, c] as boolean[]); active = c; out << '\n'; return
+        }
+        if (t.startsWith('//#elif ')) {
+            if (stack.isEmpty()) throw new GradleException("$fileName: //#elif without //#if")
+            def f = stack[-1]
+            boolean c = f[0] && !f[1] && ppEvalF(t.substring(8), vars)
+            if (c) f[1] = true
+            f[2] = c; active = c; out << '\n'; return
+        }
+        if (t == '//#else') {
+            if (stack.isEmpty()) throw new GradleException("$fileName: //#else without //#if")
+            def f = stack[-1]
+            boolean c = f[0] && !f[1]
+            f[1] = true; f[2] = c; active = c; out << '\n'; return
+        }
+        if (t == '//#endif') {
+            if (stack.isEmpty()) throw new GradleException("$fileName: //#endif without //#if")
+            active = stack.remove(stack.size() - 1)[0]; out << '\n'; return
+        }
+        if (active && t.startsWith('//$$')) {
+            // alternate-version code kept commented out in the source tree
+            int i = line.indexOf('//$$')
+            def rest = line.substring(i + 4)
+            line = line.substring(0, i) + (rest.startsWith(' ') ? rest.substring(1) : rest)
+        }
+        out << (active ? line : '') << '\n'
+    }
+    if (!stack.isEmpty()) throw new GradleException("$fileName: unterminated //#if")
+    out.toString()
+}
+
+ext.ppText = ppTextF
+
+/** Registers a task that preprocesses the given source dirs into {@code into}. */
+ext.registerPreprocess = { String name, List srcDirs, File into, Map vars ->
+    tasks.register(name) {
+        inputs.files(srcDirs.collect { fileTree(it) })
+        inputs.property('vars', vars.toString())
+        outputs.dir(into)
+        doLast {
+            project.delete(into)
+            srcDirs.each { dir ->
+                def root = project.file(dir)
+                project.fileTree(root).each { File f ->
+                    def rel = root.toPath().relativize(f.toPath()).toString()
+                    def target = new File(into, rel)
+                    target.parentFile.mkdirs()
+                    if (f.name.endsWith('.java')) {
+                        def processed = ppTextF(f.getText('UTF-8'), vars, rel)
+                        // a file whose whole body was disabled is dropped
+                        if (processed.trim()) target.setText(processed, 'UTF-8')
+                    } else {
+                        target.bytes = f.bytes
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Java release used by Minecraft for a given version int. */
+ext.javaFor = { int mc ->
+    mc >= 260000 ? 25 : mc >= 12005 ? 21 : mc >= 11800 ? 17 : mc >= 11700 ? 16 : 8
+}
+
+/** Generates hackerdetecter.mixins.json listing every mixin class in {@code pkg} that survived preprocessing. */
+ext.registerMixinConfig = { ppTask, File ppDir, String pkg, int javaLevel ->
+    def genDir = layout.buildDirectory.dir('generated/mixinconfig').get().asFile
+    def task = tasks.register('generateMixinConfig') {
+        dependsOn ppTask
+        inputs.dir(ppDir)
+        outputs.dir(genDir)
+        doLast {
+            def mixinDir = new File(ppDir, pkg.replace('.', '/'))
+            def names = (mixinDir.listFiles() ?: []).findAll { it.name.endsWith('.java') }.collect { it.name - '.java' }.sort()
+            genDir.mkdirs()
+            new File(genDir, 'hackerdetecter.mixins.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+                    required          : true,
+                    minVersion        : '0.8',
+                    'package'         : pkg,
+                    compatibilityLevel: "JAVA_${javaLevel}".toString(),
+                    client            : names,
+                    injectors         : [defaultRequire: 1]
+            ]))
+        }
+    }
+    sourceSets.main.resources.srcDir genDir
+    tasks.named('processResources') { dependsOn task }
+}
